@@ -444,6 +444,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   var backspaceSwipe: BackspaceSwipeDeletion?
   /// 按住 ⌫ 上滑清空的进度（`BackspaceClearSwipe`）；没有在上滑时为 nil。手势在 `KeyboardViewController+BackspaceSwipe.swift`。
   var backspaceClear: BackspaceClearSwipe?
+  /// 键盘自己记下的最近一次批量删除，供滑动撤销整段写回。单个 ⌫ 点按不记，交给宿主撤销栈。
+  private var lastUndoDeletion: KeyboardUndoDeletion?
   /// 最近一次快照的组码和光标，横滑删组码时从这里取原码。
   private(set) var lastEditingText = ""
   private(set) var lastEditingCaret = 0
@@ -667,6 +669,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// 26 键「长空格」把 符 从底行挪到工具栏，这是工具栏上的入口；`toolbarSymbolsEntryShown` 记着上次排工具栏时它在不在。
   private let symbolsShortcut = UIButton()
   private var toolbarSymbolsEntryShown = false
+  /// 上次排工具栏时显示方式是不是「隐藏」。显示方式在 App 里改过、键盘再出现时，入口的显隐要跟着重排一次。
+  private var toolbarEntryHidden = false
   /// 上次排工具栏时这一行是否因长空格留着（`longSpaceToolbarRowKept`）：按这块键盘算，停在英文 26 键上也留着，只是没有 符。
   private var toolbarRowKept = false
   private let nineKeyContainer = UIStackView()
@@ -1561,6 +1565,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
+    // 删除记录只在本次键盘显示期间有效：收起时不带着被删文本跨输入框/跨唤起存活。
+    lastUndoDeletion = nil
     cloudClipboardAutoReceive.stop()
     clipboardHistoryCapture.stop()
     readAloudSpeaker.stop()
@@ -2643,7 +2649,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       self?.handleReturn()
     }
     enter.accessibilityIdentifier = "tallReturnKey"
-    (enter as? KeyboardKeyButton)?.pressSoundClass = .enter
+    configureReturnKeyHoldForNewline(enter)
     enter.titleLabel?.adjustsFontSizeToFitWidth = true
     enter.titleLabel?.minimumScaleFactor = 0.65
     enter.isHidden = true
@@ -2748,7 +2754,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func updateNineKeyMiddleKey() {
     guard let button = nineKeyMiddleButton else { return }
     let key = nineKeyMiddleKey
-    if button.configuration?.title != key.face { button.configuration?.title = key.face }
+    // 这个键在字母层是 分词，数字层是 . 或 =；换键面同样放进不带动画的块，免得被按过后新旧两层字叠着渐变
+    // （同 `applyLanguageKeyFace`）。
+    if button.configuration?.title != key.face {
+      UIView.performWithoutAnimation { button.configuration?.title = key.face }
+    }
     button.accessibilityLabel = key.accessibilityLabel
   }
 
@@ -2756,13 +2766,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var languageKeyTypesPeriod: Bool { numberPadShown && bottomLanguageButton?.isHidden == false }
 
   /// 按 `languageKeyTypesPeriod` 给 中/英 键换键面、读屏标签和字号；`updateLanguageModeButton` 先按语言画好，这里在数字九宫格上再盖成句点。
+  ///
+  /// 换键面放在 `performWithoutAnimation` 里：被手指按过的按钮再套用 `configuration` 时，UIKit 会给标题挂 0.25s
+  /// 的淡入淡出（`CATransition` fade，见 `applyNineKeyDigitLayer`）。按 123 时这个键正被按住，从 中/英 换成 `.`
+  /// 的淡出还没走完键面就切了层，看上去是「.」上压着 中/英 的残影；中/英 切回字母层时同理。
   private func applyLanguageKeyFace() {
     guard let button = bottomLanguageButton else { return }
     let period = languageKeyTypesPeriod
     let face = period ? "." : (isChineseMode ? Self.languageKeyTitle(inputScheme) : "英")
     if button.configuration?.title != face {
-      button.configuration?.title = face
-      button.configuration?.titleTextAttributesTransformer = period ? Self.keyLabelTransformer : Self.functionLabelTransformer
+      UIView.performWithoutAnimation {
+        button.configuration?.title = face
+        button.configuration?.titleTextAttributesTransformer = period ? Self.keyLabelTransformer : Self.functionLabelTransformer
+      }
     }
     button.accessibilityLabel = period ? "句点" : (isChineseMode ? "切换到英文输入" : "切换到所选输入方案")
     button.accessibilityValue = period ? nil : (isChineseMode ? Self.languageKeyValue(inputScheme) : "英文输入")
@@ -3444,9 +3460,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // 顶栏建好之后，最后一个可选按钮被关掉或重新打开一个时，空闲工具栏行跟着消失或出现；建顶栏时由之后的 `renderCandidateStrip` 读它。
       if topRowHeightConstraint != nil { renderCandidateStrip() }
     }
-    // 26 键「长空格」把 符 挪到了这里；显示方式为「隐藏」时这一行仍然显示，但只放品牌、符号和收起，切到英文 26 键时只剩品牌和收起，与 Android、鸿蒙一致。
+    // 26 键「长空格」把 符 挪到了这里，排在品牌键后面；显示方式为「隐藏」时它和其他按钮一样不画（只留品牌和收起），
+    // 切到英文 26 键时只剩品牌和收起，与 Android、鸿蒙一致。
     configure(symbolsShortcut, title: "符", symbol: nil, label: "符号", id: "symbolsShortcut")
-    symbolsShortcut.isHidden = !toolbarSymbolsEntryShown
+    symbolsShortcut.isHidden = !toolbarSymbolsEntryShown || toolbarHidden
     if toolbarRowKept && toolbarHidden {
       for button in optionalShortcuts where !button.isHidden { button.isHidden = true }
     }
@@ -3515,7 +3532,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
      aiShortcut, characterSetShortcut, fullwidthShortcut, punctuationShortcut, replyShortcut, scriptShortcut]
   }
 
-  /// 空闲时不显示工具栏内容：显示方式为「隐藏」，或者可选按钮一个都没打开，只剩品牌键和收起键，与 Android 的 `toolbarRowHidden` 一致。iOS 保留顶栏高度，组字时候选行在同一位置出现。26 键「长空格」把 符 挪到工具栏后，这一行总要显示（`toolbarRowKept`），同一块键盘切到英文 26 键时也显示品牌和收起，与 Android、鸿蒙相同。
+  /// 空闲时不显示工具栏内容：显示方式为「隐藏」，或者可选按钮一个都没打开，只剩品牌键和收起键，与 Android 的 `toolbarRowHidden` 一致。iOS 保留顶栏高度，组字时候选行在同一位置出现。26 键「长空格」把 符 挪到工具栏后，这一行总要显示（`toolbarRowKept`），同一块键盘切到英文 26 键时也显示品牌和收起，与 Android、鸿蒙相同；显示方式为「隐藏」时 符 也跟着不画（`updateShortcutButtons`），这一行只剩品牌和收起。
   private var toolbarRowHidden: Bool { (toolbarHidden || !toolbarHasTools) && !toolbarRowKept }
 
   /// 工具栏里高亮的按钮：面板已打开的那个图标，以及任何面板、候选网格或回复面板盖住按键时的品牌键。
@@ -3736,6 +3753,22 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     moreToolsPage = page
     updateMorePickerPage()
     morePicker?.resetToFirstPage()
+  }
+
+  /// 滑动动作「本地输入」：直接打开更多面板的本地输入页，与点工具栏的「本地输入」磁贴同一目标。
+  /// 面板还没打开时先按 root 建出来，再切页；已经开着就只换页，避免重建打断当前面板。
+  private func showLocalInputTools() {
+    guard supportsLocalTools else {
+      showSwipeDiagnostic("当前方案没有本地输入模式。")
+      return
+    }
+    // 一个模式都没启用时这一页只有「返回工具」，先如实说明，免得用户以为是没反应。
+    guard !enabledLocalInputModes.isEmpty else {
+      showSwipeDiagnostic("还没有启用本地输入模式，请到设置里开启。")
+      return
+    }
+    if morePicker == nil { showMorePicker() }
+    showMoreToolsPage(.localInput)
   }
 
   /// 按当前开关状态重画打开着的菜单；工具只在菜单显示时才构建。
@@ -4270,7 +4303,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self?.handleReturn()
       }
       enter.accessibilityIdentifier = "tabletReturnKey"
-      (enter as? KeyboardKeyButton)?.pressSoundClass = .enter
+      configureReturnKeyHoldForNewline(enter)
       enter.titleLabel?.adjustsFontSizeToFitWidth = true
       enter.titleLabel?.minimumScaleFactor = 0.65
       enter.isHidden = true
@@ -4736,6 +4769,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       performHistoryAction(redoing: true)
     case .selectAll:
       selectAllDocumentText()
+    case .newline:
+      // 独立换行：走 insertSwipeText 而不是 handleReturn，不受「组字已确认」的 isHandled 门控，
+      // 也不碰回车键的点击语义。聊天输入框里宿主把回车当发送时，这个动作仍能拿到字面 \n。
+      insertSwipeText("\n")
+    case .localInput:
+      showLocalInputTools()
     case .clipboard:
       showClipboardHistory()
     case .language:
@@ -4788,6 +4827,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
+  /// 回车键长按插入真正的换行，点按语义完全不变。
+  /// 走角标长按路径（0.5s）：触发时触摸以 touchesCancelled 结束，不会执行回车键自己的 handleReturn()，
+  /// 因此宿主把回车当「发送/完成」的输入框里，长按仍能拿到字面 \n。三种回车（手机底行、九键大回车、iPad）共用。
+  private func configureReturnKeyHoldForNewline(_ button: UIButton) {
+    guard let key = button as? KeyboardKeyButton else { return }
+    key.pressSoundClass = .enter
+    key.cornerHint = "换行"
+    key.onCornerHint = { [weak self] _ in
+      self?.countKeyPress(TypingKeyID.enter)
+      self?.insertSwipeText("\n")
+    }
+  }
+
   /// 上屏当前高亮候选下的译文：第一目标语言的第一条义项，取值与释义卡片的「上屏译文」相同。
   /// 没有组字、没有候选或还没有译文时什么也不做——这个动作只写译文，不拿候选原文顶替（那是点候选和点空格做的事）。
   private func commitHighlightedCandidateTranslation() {
@@ -4835,12 +4887,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 粘贴、自定义文本这类整段插入：先结束组字，再原样上屏。
-  private func insertSwipeText(_ text: String) {
+  private func insertSwipeText(_ text: String, countsAsTyping: Bool = true) {
     session.flushPendingCharacters()
     flushDeferredInputSnapshot()
     playInputClick()
     if hasComposition { render(session.finishComposition()) }
-    insertOwnText(text, source: .local)
+    insertOwnText(text, source: .local, countsAsTyping: countsAsTyping)
     if !isChineseMode { refreshEnglishSuggestions() }
   }
 
@@ -4880,6 +4932,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     playInputClick()
     UIPasteboard.general.string = target
     if cutting {
+      let document = KeyboardHostContext.documentIdentifier(for: textDocumentProxy)
+      let suffix = textDocumentProxy.documentContextAfterInput ?? ""
       if selected.isEmpty {
         guard deleteWholeDocument() else {
           showDiagnostic("整段文字没删干净，已经放进剪贴板。")
@@ -4888,6 +4942,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       } else {
         textDocumentProxy.deleteBackward()
       }
+      recordUndoDeletion(text: target, document: document, suffixAfterDelete: suffix)
       fullSelectionBuffer = nil
       noteOwnEdit()
       if !isChineseMode { refreshEnglishSuggestions() }
@@ -4896,26 +4951,73 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
                          argument: cutting ? "已剪切" : "已复制 \(target.count) 个字")
   }
 
+  /// 记下最近一次批量删除，供滑动撤销整段写回。凭据框和隐私模式下不保留被删文本。
+  /// `suffixAfterDelete` 传删除发生之后才读到的光标后文字；不传时用当前值（横滑松手时删除已完成）。
+  /// 非 private：删除手势挂在 `KeyboardViewController+BackspaceSwipe.swift`，跨文件要能调用。
+  func recordUndoDeletion(text: String, document: UUID?, suffixAfterDelete: String? = nil) {
+    // 隐私模式或凭据框下不保留被删文本；与统计、剪贴板历史一样走统一的隐私门闩。
+    guard !text.isEmpty, !privacyGate.suppressed else {
+      lastUndoDeletion = nil
+      return
+    }
+    let after = suffixAfterDelete ?? (textDocumentProxy.documentContextAfterInput ?? "")
+    lastUndoDeletion = KeyboardUndoDeletion(
+      text: text,
+      document: document,
+      afterContext: textDocumentProxy.documentContextBeforeInput ?? "",
+      afterSuffix: after)
+  }
+
+  /// 手势动作里用的提示：`showDiagnostic` 只写状态、等下一次重画才显示，从滑动里调用时紧接着重画一次，
+  /// 否则用户看到的就是「滑了一下什么都没发生」。撤销、换行、本地输入这些动作走这里。
+  private func showSwipeDiagnostic(_ message: String) {
+    showDiagnostic(message)
+    renderCandidateStrip()
+  }
+
+  /// 撤销时先试着整段写回键盘自己记下的批量删除；成功返回 true。
+  /// 前提：没有组字、记录仍有效、还是同一个输入框、删除后用户没有再编辑过。任一不满足就退回宿主 undoManager。
+  private func restoreOwnDeletionIfPossible() -> Bool {
+    guard !hasComposition, let deletion = lastUndoDeletion, deletion.isValid else { return false }
+    let before = textDocumentProxy.documentContextBeforeInput ?? ""
+    let after = textDocumentProxy.documentContextAfterInput ?? ""
+    guard deletion.stillMatches(before: before, after: after,
+                                document: KeyboardHostContext.documentIdentifier(for: textDocumentProxy)) else {
+      lastUndoDeletion = nil
+      return false
+    }
+    session.flushPendingCharacters()
+    flushDeferredInputSnapshot()
+    pairedPunctuation.clear()
+    // 先清记录再写回：insertSwipeText 会顺手作废旧记录，避免它自己把刚写回的内容登记成新删除。
+    let restored = deletion.text
+    lastUndoDeletion = nil
+    insertSwipeText(restored, countsAsTyping: false)
+    return true
+  }
+
   /// 撤销、重做交给宿主的 undoManager；键盘扩展自己拿不到系统的编辑菜单，宿主不提供时只能提示。
+  /// 撤销先试键盘自己的批量删除记录（上滑清空、横滑删除、剪切），撤不到再走宿主。
   private func performHistoryAction(redoing: Bool) {
     let name = redoing ? "重做" : "撤销"
+    if !redoing, restoreOwnDeletionIfPossible() { return }
     guard !hasComposition else {
-      showDiagnostic("先选字上屏再\(name)。")
+      showSwipeDiagnostic("先选字上屏再\(name)。")
       return
     }
     guard let manager = (textDocumentProxy as? UIResponder)?.undoManager else {
-      showDiagnostic("当前输入框不支持\(name)。")
+      showSwipeDiagnostic("当前输入框不支持\(name)。")
       return
     }
     if redoing {
       guard manager.canRedo else {
-        showDiagnostic("没有可重做的操作。")
+        showSwipeDiagnostic("没有可重做的操作。")
         return
       }
       manager.redo()
     } else {
       guard manager.canUndo else {
-        showDiagnostic("没有可撤销的操作。")
+        showSwipeDiagnostic("没有可撤销的操作。")
         return
       }
       manager.undo()
@@ -5313,7 +5415,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       self?.handleReturn()
     }
     enter.accessibilityIdentifier = "returnKey"
-    (enter as? KeyboardKeyButton)?.pressSoundClass = .enter
+    configureReturnKeyHoldForNewline(enter)
     enter.titleLabel?.adjustsFontSizeToFitWidth = true
     enter.titleLabel?.minimumScaleFactor = 0.65
     enterButton = enter
@@ -6473,8 +6575,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     configuration.background.cornerRadius = 8
     configuration.background.backgroundColor = KeyboardTheme.current.functionKeyBackground
     configuration.titleTextAttributesTransformer = Self.functionLabelTransformer
-    bottomLanguageButton?.configuration = configuration
-    if let button = bottomLanguageButton { decorateKey(button) }
+    // 中/英 切换时这个键的标题、字体和底色整套换；它自己刚被按过，UIKit 会给标题挂 0.25s 淡入淡出，
+    // 旧字和新字叠在一起（同 `applyLanguageKeyFace`）。整套换键面放进不带动画的块。
+    UIView.performWithoutAnimation {
+      bottomLanguageButton?.configuration = configuration
+      if let button = bottomLanguageButton { decorateKey(button) }
+    }
     bottomLanguageButton?.accessibilityIdentifier = "bottomLanguageKey"
     bottomLanguageButton?.accessibilityLabel =
       isChineseMode ? "切换到英文输入" : "切换到所选输入方案"
@@ -8514,8 +8620,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         : nineKeyFrame ? !showsSymbols : !showsSymbols && (layout.showsFullKeyboardSymbols || phoneLetterSymbols)))
       let symbolsTitle = symbolLayer ? "符号" : "符"
       if nineKeySymbolsButton.configuration?.title != symbolsTitle {
-        nineKeySymbolsButton.configuration?.title = symbolsTitle
-        nineKeySymbolsButton.configuration?.titleTextAttributesTransformer = symbolLayer ? Self.functionLabelTransformer : Self.keyLabelTransformer
+        // 底行的 符 在 #+= 层印「符号」；换键面同 `applyLanguageKeyFace`，不带淡入淡出。
+        UIView.performWithoutAnimation {
+          nineKeySymbolsButton.configuration?.title = symbolsTitle
+          nineKeySymbolsButton.configuration?.titleTextAttributesTransformer = symbolLayer ? Self.functionLabelTransformer : Self.keyLabelTransformer
+        }
       }
       fullSymbolsWidth?.isActive = !nineKeySymbolsButton.isHidden && (style == .standard || style == .tablet)
       layerEmojiButton.isHidden = !(symbolLayer && !showsMoreSymbols && !toolbarEmojiAvailable)
@@ -8600,6 +8709,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         key.swipesCornerHint = longSpaceComma
         key.cornerHintSwipesEitherWay = true
+        // 逗号装了底行上下滑（`installBottomKeySwipe`），没配置动作时要把「上下滑出句号」这条角标路径放开。
+        key.fallsBackToCornerHintWhenSwipeUnbound = longSpaceComma
       }
       if let key = periodKey as? KeyboardKeyButton {
         key.cornerHint = handwritingRow ? Self.chineseSymbolFaces["!"] : nil
@@ -8658,13 +8769,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     for (row, height) in standardRowHeights { height.isActive = !row.isHidden }
     // 数字九宫格回到字母的键印进入前那块键盘的名字（`numberPadReturnTitle`）：从其他键面借来的数字九宫格与拼音九键一族自己的数字层（「九键」）同一条规则。#+= 页保持原来的字样（`moreSymbolsReturnTitle`），大千 #+= 页的这个键回到数字九宫格、印 123。
     let borrowedNumberPad = numberPad && !nineKey
-    if var configuration = layoutToggleButton?.configuration {
-      configuration.title = numberPad
+    // 键面只在真的变了时才写：这个键每次切层都换字（123 / ABC / 拼音），被按住时 UIKit 会给标题挂淡入淡出，
+    // 换键面同样放进不带动画的块，否则新旧两层字叠着渐变（同 `applyLanguageKeyFace`）。
+    if let toggle = layoutToggleButton {
+      let title = numberPad
         ? Self.numberPadReturnTitle(scheme: inputScheme, chinese: isChineseMode, localMode: isInLocalMode,
                                     letterGrid: typesLetterGrid ? letterGrid : nil)
         : showsSymbols ? Self.moreSymbolsReturnTitle(scheme: inputScheme, chinese: isChineseMode, localMode: isInLocalMode)
         : "123"
-      layoutToggleButton?.configuration = configuration
+      if toggle.configuration?.title != title {
+        UIView.performWithoutAnimation { toggle.configuration?.title = title }
+      }
     }
     // 右列第三格的结束标点跟着语言换键面，按下写出的就是键面（`nineKeyClosingFace`）。
     let closingFace = nineKeyClosingFace
@@ -8838,13 +8953,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return constraints
   }
 
-  /// 26 键「长空格」把 符 从底行挪到工具栏（`symbolsShortcut`），与 Android 一样：进出这种键面时重排工具栏，显示方式为「隐藏」时也留着这一行，只放品牌、符号和收起三个按钮；同一块键盘切到英文 26 键时这一行还在，只放品牌和收起（`longSpaceToolbarRowKept`）。
+  /// 26 键「长空格」把 符 从底行挪到工具栏（`symbolsShortcut`），与 Android 一样：进出这种键面时重排工具栏，显示方式为「隐藏」时这一行仍留着，只放品牌和收起；同一块键盘切到英文 26 键时这一行还在，只放品牌和收起（`longSpaceToolbarRowKept`）。
   private func updateToolbarSymbolsEntry() {
     let shown = longSpaceActive
     let kept = longSpaceToolbarRowKept
-    guard shown != toolbarSymbolsEntryShown || kept != toolbarRowKept else { return }
+    // 显示方式也一起比：在 App 里改成「隐藏」再回来时，入口的显隐要跟着重排。
+    guard shown != toolbarSymbolsEntryShown || kept != toolbarRowKept
+      || toolbarHidden != toolbarEntryHidden else { return }
     toolbarSymbolsEntryShown = shown
     toolbarRowKept = kept
+    toolbarEntryHidden = toolbarHidden
     updateShortcutButtons()
     shortcutBar.isHidden = stripShowsCandidates || toolbarRowHidden
   }
@@ -9396,7 +9514,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// 运行时提交替换行内预编辑；显式定位在同一次临时标记里指定选区，再取消标记提交完整正文。`continuesComposition` 表示同一次渲染随后还要标记剩下的组字（部分选词）。
   private func insertOwnText(_ text: String, source: TypingSource? = nil, replacingComposition: Bool = false,
-                             cursorSuffix: String? = nil, continuesComposition: Bool = false) {
+                             cursorSuffix: String? = nil, continuesComposition: Bool = false,
+                             countsAsTyping: Bool = true) {
+    // 任何新的正文写入都让「最近一次删除」作废：再撤销时不该把旧文字插到新内容中间。
+    // 删除本身走 deleteBackward，不经过这里，所以删除的新记录不会被这一步清掉。
+    lastUndoDeletion = nil
     let cursor = cursorSuffix.flatMap { suffix -> Int? in
       guard !suffix.isEmpty, text.utf16.suffix(suffix.utf16.count).elementsEqual(suffix.utf16) else { return nil }
       return text.utf16.count - suffix.utf16.count
@@ -9419,7 +9541,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       textDocumentProxy.insertText(text)
       noteOwnEdit()
     }
-    recordTypingStatistics(text, source: source ?? typingSource)
+    // 撤销写回的正文不是用户这次打的字，不计入打字统计，免得撤一次删把字数刷上去。
+    if countsAsTyping { recordTypingStatistics(text, source: source ?? typingSource) }
   }
 
   /// 韩语、越南语和藏文不论全角开关如何都写半角 ASCII，与运行时对它们上屏内容的处理一致。
