@@ -34,7 +34,9 @@ permissions:
 jobs:
   ios:
     name: iOS Simulator (fork)
-    if: ${{ inputs.scope != 'ipa' }}
+    # 推送只出包：托管 macOS 容量紧张时两个 job 一起排队，谁都没拿到 runner 就双双被取消。
+    # 单元测试留给手动触发（workflow_dispatch，scope 选 pr/build）。
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.scope != 'ipa' }}
     runs-on: macos-26
     timeout-minutes: 240
     env:
