@@ -19,18 +19,24 @@ struct CommonPhrasesSettingsView: View {
             note("还没有常用语。")
           }
           ForEach(Array(phrases.enumerated()), id: \.element.id) { index, phrase in
+            // 别名就是用来挡正文的：设了别名只显示别名，正文一个字都不画，截图、录屏、旁人一眼都看不到内容。
+            // 要核对或修改正文，点一下进编辑页（那里必须显示正文）。
+            let alias = phrase.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             VStack(alignment: .leading, spacing: 2) {
-              Text(phrase.text).font(.system(size: 17)).foregroundStyle(.primary).lineLimit(3)
-              if let alias = phrase.note, !alias.isEmpty {
-                Text(alias).font(.system(size: 13)).foregroundStyle(MetasequoiaTheme.sub).lineLimit(1)
-                  .accessibilityIdentifier("commonPhraseAlias-\(index)")
+              Text(alias.isEmpty ? phrase.text : alias)
+                .font(.system(size: 17)).foregroundStyle(.primary).lineLimit(3)
+              if !alias.isEmpty {
+                Text("正文已隐藏，点按查看")
+                  .font(.system(size: 13)).foregroundStyle(MetasequoiaTheme.sub).lineLimit(1)
+                  .accessibilityIdentifier("commonPhraseHint-\(index)")
               }
             }
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { editing = phrase }
-            // 正文和别名合成一个读屏元素，点按编辑、左右滑仍作用于整行。
+            // 整行合成一个读屏元素，点按编辑、左右滑仍作用于整行；设了别名时读屏也只念别名。
             .accessibilityElement(children: .combine)
+            .accessibilityLabel(alias.isEmpty ? phrase.text : "常用语 \(alias)，正文已隐藏")
             .accessibilityIdentifier("commonPhrase-\(index)")
             .swipeActions(edge: .trailing) {
               Button("删除", role: .destructive) { deleting = phrase }
@@ -57,7 +63,7 @@ struct CommonPhrasesSettingsView: View {
         .accessibilityIdentifier("addCommonPhrase")
         .designRow()
       } footer: {
-        Text("在键盘的「常用语」面板中，点一下即可发送。点一条可编辑别名，左滑删除、右滑编辑。别名只在列表中帮助辨认，发送的是正文。")
+        Text("在键盘的「常用语」面板中，点一下即可发送。点一条可编辑别名，左滑删除、右滑编辑。设了别名的，列表和键盘面板里都只显示别名、正文隐藏，截图或录屏时不会露出内容；发送的仍是正文。")
       }
     }
     .designPage()
@@ -83,8 +89,9 @@ struct CommonPhrasesSettingsView: View {
       Button("取消", role: .cancel) {}
       Button("删除", role: .destructive) { run(success: "已删除") { try CommonPhrasesBridge.remove(id: phrase.id) } }
     } message: { phrase in
-      if let alias = phrase.note, !alias.isEmpty {
-        Text("\(phrase.text)\n别名：\(alias)")
+      // 确认框也可能被截图，设了别名就只列别名。
+      if let alias = phrase.note?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+        Text("\(alias)\n正文已隐藏")
       } else {
         Text(phrase.text)
       }
@@ -203,7 +210,7 @@ private struct CommonPhraseEditor: View {
           TextField("别名（可选，仅本机显示）", text: $draftAlias)
             .accessibilityIdentifier("commonPhraseAlias")
         } footer: {
-          Text("别名只在这份列表和键盘的常用语面板里帮助辨认，发送的是正文；不随账号同步。")
+          Text("填了别名，列表和键盘的常用语面板就只显示别名、把正文藏起来，截图或录屏时不会露出内容；发送的仍是正文。别名只在本机，不随账号同步。")
         }
         .designRow()
       }

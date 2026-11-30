@@ -1082,6 +1082,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     TouchWubiLayoutPreference.mirror(session.sharedPreferences)
     TouchKeyLayoutStyle.mirror(session.sharedPreferences)
     keyLayoutStyle = TouchKeyLayoutStyle.mirrored
+    // 测试脚手架：未签名包读不到设置页，26 键按「长空格」画，见 KeyboardTestScaffold。
+    if let style = KeyboardTestScaffold.twentySixKeyStyle { keyLayoutStyle.twentySixKey = style }
     letterGridWidthMode = keyLayoutStyle.letterWidths
     KeyboardLayoutPreference.mirrorNineKeyFlickThreshold(session.sharedPreferences)
     nineKeyFlickThreshold = CGFloat(KeyboardLayoutPreference.nineKeyFlickThreshold)
@@ -4718,9 +4720,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 从键盘出现时读下的表里取底行按键的配置；没存过的方向按出厂默认（只有空格上滑是「译文」）。
+  /// 测试脚手架再补两个验收用的默认（中/英键下滑「本地输入」、空格下滑「撤销」），见 `KeyboardTestScaffold`。
   private func bottomKeySwipeBinding(for key: BottomKeySwipeKey,
                                      direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
-    BottomKeySwipePreference.binding(in: bottomKeySwipeBindings, key: key, direction: direction)
+    let stored = BottomKeySwipePreference.binding(in: bottomKeySwipeBindings, key: key, direction: direction)
+    guard !stored.isActive else { return stored }
+    return KeyboardTestScaffold.bottomSwipe(for: key, direction) ?? stored
   }
 
   /// 给底行按键挂上下滑。判定与字母键同一条（`LetterSwipePolicy`），并要求纵向占优：
@@ -4770,9 +4775,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .selectAll:
       selectAllDocumentText()
     case .newline:
-      // 独立换行：走 insertSwipeText 而不是 handleReturn，不受「组字已确认」的 isHandled 门控，
-      // 也不碰回车键的点击语义。聊天输入框里宿主把回车当发送时，这个动作仍能拿到字面 \n。
-      insertSwipeText("\n")
+      // 独立换行：不走 handleReturn，不受「组字已确认」的 isHandled 门控，也不碰回车键的点击语义。
+      // 宿主的细节（微信把 \n 当发送等）在 insertNewline 里处理。
+      insertNewline()
     case .localInput:
       showLocalInputTools()
     case .clipboard:
@@ -4829,14 +4834,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// 回车键长按插入真正的换行，点按语义完全不变。
   /// 走角标长按路径（0.5s）：触发时触摸以 touchesCancelled 结束，不会执行回车键自己的 handleReturn()，
-  /// 因此宿主把回车当「发送/完成」的输入框里，长按仍能拿到字面 \n。三种回车（手机底行、九键大回车、iPad）共用。
+  /// 因此宿主把回车当「发送/完成」的输入框里，长按仍能拿到换行。三种回车（手机底行、九键大回车、iPad）共用。
+  /// 换行怎么插、宿主不收时怎么办，见 `insertNewline()`。
   private func configureReturnKeyHoldForNewline(_ button: UIButton) {
     guard let key = button as? KeyboardKeyButton else { return }
     key.pressSoundClass = .enter
     key.cornerHint = "换行"
     key.onCornerHint = { [weak self] _ in
       self?.countKeyPress(TypingKeyID.enter)
-      self?.insertSwipeText("\n")
+      self?.insertNewline()
     }
   }
 
@@ -4894,6 +4900,31 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if hasComposition { render(session.finishComposition()) }
     insertOwnText(text, source: .local, countsAsTyping: countsAsTyping)
     if !isChineseMode { refreshEnglishSuggestions() }
+  }
+
+  /// 插入一个真正的换行。先按 `UIKeyInput` 的标准做法插 `"\n"`（备忘录、短信这类多行输入框都认它），
+  /// 但聊天类宿主不一定收：微信把输入框的换行判成「发送」，整段 `"\n"` 会被挡下来，正文一个字也不变。
+  /// 所以下一个帧复查光标前后文，没变就改装软回车 U+2028——系统自己那颗「换行」键插的就是它，
+  /// 宿主按「replacementText == "\n" 就发送」判断时认不出它。再不行才如实说明，不留下「按了没反应」。
+  private func insertNewline() {
+    let before = textDocumentProxy.documentContextBeforeInput ?? ""
+    let after = textDocumentProxy.documentContextAfterInput ?? ""
+    insertSwipeText("\n")
+    // 宿主的拒绝是同步的（`shouldChangeTextIn` 直接返回 false），跨进程写入回来后再看一次就够；
+    // 留 120ms 也是给「接受但延迟刷新上下文」的宿主，免得把一次换行插成两次。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+      guard let self,
+            (self.textDocumentProxy.documentContextBeforeInput ?? "") == before,
+            (self.textDocumentProxy.documentContextAfterInput ?? "") == after else { return }
+      self.textDocumentProxy.insertText("\u{2028}")
+      self.noteOwnEdit()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        guard let self,
+              (self.textDocumentProxy.documentContextBeforeInput ?? "") == before,
+              (self.textDocumentProxy.documentContextAfterInput ?? "") == after else { return }
+        self.showSwipeDiagnostic("这个输入框不接受换行，可以长按输入框选“换行”。")
+      }
+    }
   }
 
   /// 粘贴系统剪贴板：键盘扩展读剪贴板要完全访问，iOS 还可能弹一次系统「允许粘贴」。
@@ -6924,7 +6955,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func readToolbarPreferences() {
     toolbarPhrases = TouchToolbarLocalPreference.phrases
     toolbarScheme = TouchToolbarLocalPreference.scheme
-    toolbarHidden = TouchToolbarLocalPreference.hidden
+    // 测试脚手架：`hidesToolbar` 为真时按「隐藏」画，用来验长空格下的 符 跟着消失。
+    toolbarHidden = KeyboardTestScaffold.hidesToolbar || TouchToolbarLocalPreference.hidden
   }
 
   /// 释义行数、候选和编码字号以及「候选栏大小」都决定顶栏有多高，所以在这里一起应用。
@@ -7585,6 +7617,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let previousLetterGridWidthMode = letterGridWidthMode
     TouchKeyLayoutStyle.mirror(preferences)
     keyLayoutStyle = TouchKeyLayoutStyle(in: preferences)
+    // 测试脚手架：同上，设置页的文档在未签名包里传不过来。
+    if let style = KeyboardTestScaffold.twentySixKeyStyle { keyLayoutStyle.twentySixKey = style }
     letterGridWidthMode = keyLayoutStyle.letterWidths
     if previousLetterGridWidthMode != letterGridWidthMode {
       applyLetterGridWidths()
@@ -11494,11 +11528,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func presentPhrases(_ loaded: Result<[CommonPhrasesBridge.Phrase], Error>) {
-    let phrases = (try? loaded.get()) ?? []
+    var phrases = (try? loaded.get()) ?? []
     var failed = false
     if case .failure(let error) = loaded {
       failed = true
       DiagnosticLog.shared.write("common_phrases_failed \(error)")
+    }
+    // 测试脚手架：未签名包没有 App Group，读不到设置 App 写的常用语，用两条带别名的示例顶上。
+    if phrases.isEmpty, let placeholder = KeyboardTestScaffold.placeholderPhrases() {
+      phrases = placeholder
+      failed = false
     }
     let panel = KeyboardPhrasesView(phrases: phrases, skin: KeyboardTheme.current, loadFailed: failed,
       onInsert: { [weak self] text in
