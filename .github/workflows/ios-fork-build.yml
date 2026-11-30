@@ -118,7 +118,8 @@ jobs:
   # 这个包本身装不上手机，必须先用你的 Apple ID 重签。
   ipa:
     name: iOS unsigned IPA (fork)
-    runs-on: macos-26
+    # macos-26 镜像的托管 runner 长期抢不到（排队 15 分钟即被取消），出包临时改到 macos-15。
+    runs-on: macos-15
     timeout-minutes: 150
     env:
       CARGO_INCREMENTAL: '0'
