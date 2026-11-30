@@ -593,7 +593,8 @@ final class KeyboardKeyButton: UIButton {
       if nineKeySwipeRestingFace == nil {
         nineKeySwipeRestingFace = (configuration?.title, nineKeySwipeHint?.isHidden ?? true)
       }
-      configuration?.title = String(digit)
+      // 手指还按在键上，换字不带动画，免得「ABC」和「2」叠着渐变（同 iOS 底行的 `applyNineKeyDigitLayer`）。
+      UIView.performWithoutAnimation { configuration?.title = String(digit) }
       nineKeySwipeHint?.isHidden = true
       previewTitleOverride = String(digit)
       isHighlighted = true
@@ -608,7 +609,7 @@ final class KeyboardKeyButton: UIButton {
   private func restoreNineKeySwipeFace() {
     guard let face = nineKeySwipeRestingFace else { return }
     nineKeySwipeRestingFace = nil
-    configuration?.title = face.title
+    UIView.performWithoutAnimation { configuration?.title = face.title }
     nineKeySwipeHint?.isHidden = face.hintHidden
     previewTitleOverride = nil
   }
