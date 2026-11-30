@@ -83,9 +83,10 @@ struct CommonPhrasesSettingsView: View {
       Button("取消", role: .cancel) {}
       Button("删除", role: .destructive) { run(success: "已删除") { try CommonPhrasesBridge.remove(id: phrase.id) } }
     } message: { phrase in
-      VStack {
+      if let alias = phrase.note, !alias.isEmpty {
+        Text("\(phrase.text)\n别名：\(alias)")
+      } else {
         Text(phrase.text)
-        if let alias = phrase.note, !alias.isEmpty { Text("别名：\(alias)").font(.system(size: 13)) }
       }
     }
   }
@@ -167,7 +168,7 @@ private struct CommonPhraseEditor: View {
   @Environment(\.dismiss) private var dismiss
   @State private var draftText: String
   @State private var draftAlias: String
-  @FocusState private var focused: Bool = false
+  @FocusState private var focused: Bool
 
   private static let limit = 1000
   private var isEditing: Bool { text != nil }
