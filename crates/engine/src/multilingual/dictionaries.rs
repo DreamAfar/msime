@@ -279,6 +279,22 @@ impl DictionaryComposer {
         }
     }
 
+    /// 让混输里的中文段与 26 键全拼整句共用键盘句子模型：打开神经重排并给出上文语境。
+    /// 会话把 `SentenceAssociationOptions` 与 `rescoring_context` 同步进来，中文段重排时
+    /// 用同一套模型挑整句。
+    pub fn set_chinese_rerank(
+        &mut self,
+        association: &crate::types::SentenceAssociationOptions,
+        scorer: &crate::ordering::SentenceScorerHandle,
+        context: &str,
+    ) {
+        if let Some(chinese) = &mut self.chinese {
+            chinese.set_sentence_association(association.clone());
+            chinese.set_sentence_scorer(scorer);
+            chinese.set_rescoring_context(context);
+        }
+    }
+
     fn forget_input(&mut self) {
         self.input.clear();
         self.cases.clear();
@@ -421,7 +437,7 @@ impl DictionaryComposer {
             let Some(chinese) = self.chinese.as_mut() else {
                 return;
             };
-            let spans = chinese.convert_pinned(&syllables, &[]);
+            let spans = chinese.convert_pinned_reranked(&syllables, &[]);
             if spans.first().is_some_and(|span| span.start == 0)
                 && spans.last().is_some_and(|span| span.end == syllables.len())
                 && spans.windows(2).all(|pair| pair[0].end == pair[1].start)

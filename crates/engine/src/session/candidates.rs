@@ -718,9 +718,14 @@ impl InputSession {
         let request = self.engine.request();
         let input = request.raw_input.clone();
         let cases = request.raw_input_with_cases.clone();
-        self.multilingual
-            .as_mut()?
-            .convert_with_cases(&input, &cases, shuangpin)
+        let multilingual = self.multilingual.as_mut()?;
+        // 中文段重排复用 26 键全拼的键盘句子模型与上文语境。
+        multilingual.set_chinese_rerank(
+            &request.sentence_association,
+            &request.sentence_scorer,
+            &request.rescoring_context,
+        );
+        multilingual.convert_with_cases(&input, &cases, shuangpin)
     }
 
     /// 完整中文解释在前，混合路径作为备选；已有同文行保留自己的来源。
