@@ -546,6 +546,81 @@ fn background_japanese_loading_never_blocks_multilingual_keystrokes() {
     );
 }
 
+/// 各内置双拼方案下「你好」的正确双拼码。声母 n、h 都以自身为键，韵母 i 是 `i` 本身，
+/// `ao` 的键因方案而异：小鹤 `c`、自然码/微软/智能 ABC/搜狗 `k`、首道/加加 `d`、紫光 `q`。
+/// 码虽然不同，切出的全拼音节稳定为 `ni` + `hao`，正好用来做跨方案的中文锚点。
+const NIHAO_CODES: [(crate::types::ShuangpinProfileKind, &str); 5] = [
+    (crate::types::ShuangpinProfileKind::Xiaohe, "nihc"),
+    (crate::types::ShuangpinProfileKind::Ziranma, "nihk"),
+    (crate::types::ShuangpinProfileKind::Shoudao, "nihd"),
+    (crate::types::ShuangpinProfileKind::Microsoft, "nihk"),
+    (crate::types::ShuangpinProfileKind::SmartAbc, "nihk"),
+];
+
+/// 跨双拼方案的混输不变量：同一段「中文 + 含大写英文」按键，无论用哪种内置双拼方案，
+/// 含大写的英文词都必须走英文段。`zh_word` 因 `!has_upper` 恒为 false，不会因为该段
+/// 碰巧也能被方案切成中文音节而把英文边罚贵。这是 v3 修复的回归护栏。
+#[test]
+fn a_shifted_english_word_stays_english_across_every_shuangpin_scheme() {
+    let fixture = cold_fixture();
+    // `ai` 全小写能读成「爱」，但 `AI` 含大写；品牌写法权重 0 也走品牌词档。
+    Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
+        .unwrap()
+        .execute_batch("INSERT INTO english_words VALUES('ai','AI',0);")
+        .unwrap();
+    for (kind, code) in NIHAO_CODES {
+        let profile = crate::shuangpin::profile::profile(kind).unwrap();
+        let keys = format!("{code}ai");
+        let cases = format!("{code}AI");
+        let converted = DictionaryComposer::new(
+            &fixture.paths,
+            &[Language::Chinese, Language::English],
+        )
+        .convert_with_cases(&keys, &cases, Some(profile))
+        .expect("{kind:?} 下 你好+AI 应能转换");
+        assert_eq!(
+            text(&converted),
+            "你好AI",
+            "{kind:?} 下含大写的 AI 段应取英文而非中文"
+        );
+        // 混合路径比完整中文便宜，才有优势（负数）。
+        assert!(converted.advantage < 0, "{kind:?} 下 advantage 应为负");
+    }
+}
+
+/// 全小写、能切成中文音节的英文词，在不同双拼方案下是否会因 `zh_word` 误判而丢失
+/// 英文段，取决于方案把该串切成什么音节。这里只做「确定性」断言：只要英文词命中
+/// 词库，它必须作为英文边参与解码——英文边直接查词库、不经双拼转换，与方案无关，
+/// 所以跨方案最终混合路径里该段仍是英文。
+#[test]
+fn a_lowercase_english_word_keeps_an_english_edge_across_schemes() {
+    let fixture = cold_fixture();
+    Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
+        .unwrap()
+        .execute_batch("INSERT INTO english_words VALUES('love','love',1000000);")
+        .unwrap();
+    for (kind, code) in NIHAO_CODES {
+        let profile = crate::shuangpin::profile::profile(kind).unwrap();
+        let keys = format!("{code}love");
+        let converted = DictionaryComposer::new(
+            &fixture.paths,
+            &[Language::Chinese, Language::English],
+        )
+        .convert_with_cases(&keys, &keys, Some(profile))
+        .expect("{kind:?} 下 你好+love 应能转换");
+        // `love` 权重极高，混合路径必然保留英文段 `love`。
+        assert!(
+            converted
+                .segments
+                .iter()
+                .any(|segment| segment.language == Language::English
+                    && segment.text == "love"),
+            "{kind:?} 下 love 应作为英文段保留，实际: {}",
+            text(&converted)
+        );
+    }
+}
+
 #[test]
 fn simultaneous_japanese_mixing_never_waits_for_the_background_model() {
     use crate::japanese::decoder::{JapaneseDictionary, SHARED_CACHE_TEST_LOCK};
