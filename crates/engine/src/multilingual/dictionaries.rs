@@ -47,8 +47,9 @@ mod switch {
     /// 单条边的 logit 截断范围，防止一个词条决定整条路径。
     const MIN_LOGIT: f32 = -12.0;
     const MAX_LOGIT: f32 = 3.0;
-    /// 代价单位是 1/100 logit：路径累加时保留精度，取整也不会抹平差异。
-    const SCALE: f32 = 100.0;
+    /// 代价单位是 1/1000 个自然 logit，与词频项的尺度一致：路径累加时保留精度，
+    /// 取整也不会抹平差异。
+    const SCALE: f32 = 1_000.0;
 
     /// 该边作为路径代价的取值：模型给出的是「这一段像英文」的 logit，越大越像，
     /// 而路径按代价累加、越小越优先，所以取负后返回。负数表示这一段更该判成英文。
@@ -69,6 +70,48 @@ mod switch {
         let logit = logit.clamp(MIN_LOGIT, MAX_LOGIT);
         (-logit * SCALE).round() as i32
     }
+}
+
+/// 词频项：把两个提供者的权重换算到同一个代价尺度。
+///
+/// 中文词库的 `weight` 越大越常见（`裸着` 10319、`喇叭` 37002），英文词库存的是
+/// Google 计数（`love` 两亿）。两者都不是概率，取自然对数后量级却接近，可以同尺度相加。
+/// 每段再补一个固定偏移：它既是「这个词出现在这里」的先验成本，也让把一句话切得更碎
+/// 自然更贵——没有它，逐跨度的中文边会因为代价恒为零而永远赢过整段英文。
+mod frequency {
+    /// 每段的固定偏移，相当于把 e^18 权重上下的词都当成常见词。
+    const OFFSET: f64 = 18_000.0;
+    const SCALE: f64 = 1_000.0;
+    /// 权重 0（自定义词表里的品牌写法）按 1 算，不因为「没有统计」就占尽便宜。
+    const MIN_WEIGHT: i64 = 1;
+    const MIN_COST: f64 = -4_000.0;
+    const MAX_COST: f64 = 30_000.0;
+
+    pub(super) fn cost(weight: i64) -> i32 {
+        let weight = weight.max(MIN_WEIGHT) as f64;
+        (OFFSET - weight.ln() * SCALE).clamp(MIN_COST, MAX_COST).round() as i32
+    }
+}
+
+/// 英文词面：词库写法与用户按键的大写位点取并集。
+///
+/// 词库只收小写（`windows`、`slack`）时跟随用户按下的 `Windows`、`Slack`；
+/// 词库自带写法（`iPhone`、`VSCode`、`GitHub`）即使全小写输入也保留品牌形态；
+/// 两边都标了大写的位点一律保留，`Javascript` 配 `JavaScript` 得到 `JavaScript`。
+/// 长度不一致的词面（词典里的异形）原样返回，不逐字符改写。
+fn english_surface(canon: &str, typed: &str) -> String {
+    if canon.is_empty() || canon.len() != typed.len() {
+        return canon.to_owned();
+    }
+    let mut surface = String::with_capacity(canon.len());
+    for (dictionary, letter) in canon.chars().zip(typed.chars()) {
+        surface.push(if dictionary.is_ascii_uppercase() || letter.is_ascii_uppercase() {
+            dictionary.to_ascii_uppercase()
+        } else {
+            dictionary
+        });
+    }
+    surface
 }
 
 /// 使用所选语言的现有词库提供者组成完整混合路径。构造应在会话准备阶段完成，
@@ -290,6 +333,8 @@ impl DictionaryComposer {
         range: Range<usize>,
     ) -> Option<()> {
         let raw = &input[range.clone()];
+        let typed = &cases[range.clone()];
+        let has_upper = typed.bytes().any(|byte| byte.is_ascii_uppercase());
         let mut chinese_hit = false;
         if self.chinese.is_some() && Self::may_be_chinese(self.shuangpin, range.len()) {
             let syllables = Self::syllables(self.shuangpin, raw);
@@ -300,31 +345,42 @@ impl DictionaryComposer {
                     .and_then(|chinese| chinese.conversion_rows(&syllables, 1).into_iter().next());
                 if let Some(row) = row {
                     chinese_hit = true;
-                    self.push(range.clone(), Language::Chinese, row.value, 0)?;
+                    self.push(
+                        range.clone(),
+                        Language::Chinese,
+                        row.value,
+                        frequency::cost(row.weight),
+                    )?;
                 }
             }
         }
-        if let Some(row) = self
-            .english
-            .as_ref()
-            .and_then(|english| english.query_exact(raw))
-        {
-            // 词面大小写来自用户实际按键；库里没有大写写法时这一段就是全小写。
-            let typed = &cases[range.clone()];
-            let has_upper = typed.bytes().any(|byte| byte.is_ascii_uppercase());
-            let all_upper = has_upper && !typed.bytes().any(|byte| byte.is_ascii_lowercase());
-            let next_letter = input
-                .as_bytes()
-                .get(range.end)
-                .is_some_and(u8::is_ascii_alphanumeric);
-            let switch_cost = switch::cost(
-                range.len(),
-                chinese_hit,
-                has_upper,
-                all_upper,
-                next_letter,
-            );
-            self.push(range.clone(), Language::English, row.word.to_string(), switch_cost)?;
+        // 单字母英文边只收大写的 `I`：`a`、`o` 在中文句子里几乎总是韵母。
+        if has_upper || range.len() > 1 {
+            if let Some(row) = self
+                .english
+                .as_ref()
+                .and_then(|english| english.query_exact(raw))
+            {
+                let all_upper = has_upper && !typed.bytes().any(|byte| byte.is_ascii_lowercase());
+                let next_letter = input
+                    .as_bytes()
+                    .get(range.end)
+                    .is_some_and(u8::is_ascii_alphanumeric);
+                let switch_cost = switch::cost(
+                    range.len(),
+                    chinese_hit,
+                    has_upper,
+                    all_upper,
+                    next_letter,
+                );
+                let cost = frequency::cost(row.weight) + switch_cost;
+                self.push(
+                    range.clone(),
+                    Language::English,
+                    english_surface(&row.word, typed),
+                    cost,
+                )?;
+            }
         }
         if let Some(japanese) = self.japanese.as_mut().filter(|_| self.japanese_ready) {
             self.japanese_scheme.set_raw_input(raw, "");
@@ -388,9 +444,9 @@ mod switch_tests {
 
     #[test]
     fn cost_stays_inside_the_clamped_range() {
-        // logit 截断在 [-12, 3]，取负后代价落在 [-300, 1200]。
-        assert!(switch::cost(96, false, true, true, false) >= -300);
-        assert!(switch::cost(1, true, false, false, true) <= 1200);
+        // logit 截断在 [-12, 3]，取负后代价落在 [-3000, 12000]。
+        assert!(switch::cost(96, false, true, true, false) >= -3_000);
+        assert!(switch::cost(1, true, false, false, true) <= 12_000);
     }
 
     #[test]
@@ -398,5 +454,58 @@ mod switch_tests {
         let plain = switch::cost(4, false, true, false, false);
         let ambiguous = switch::cost(4, true, true, false, false);
         assert!(plain < ambiguous, "同长度下能成汉语词应当更贵");
+    }
+}
+
+#[cfg(test)]
+mod frequency_tests {
+    use super::frequency;
+
+    #[test]
+    fn a_common_word_costs_less_than_a_rare_one() {
+        let common = frequency::cost(53_237_347);
+        let rare = frequency::cost(2);
+        assert!(common < rare, "常见词应比罕见词便宜：{common} vs {rare}");
+    }
+
+    #[test]
+    fn a_frequent_english_word_can_beat_a_rare_chinese_word() {
+        // `love` 的 Google 计数与中文词库里「裸着」的权重。
+        assert!(frequency::cost(201_063_526) < frequency::cost(10_319));
+    }
+
+    #[test]
+    fn a_missing_weight_is_not_a_bargain() {
+        assert_eq!(frequency::cost(0), frequency::cost(1));
+        assert!(frequency::cost(0) > frequency::cost(1_000_000));
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::english_surface;
+
+    #[test]
+    fn a_lowercase_dictionary_entry_follows_the_shifted_keys() {
+        assert_eq!(english_surface("windows", "Windows"), "Windows");
+        assert_eq!(english_surface("slack", "Slack"), "Slack");
+    }
+
+    #[test]
+    fn a_dictionary_brand_keeps_its_case_for_lowercase_typing() {
+        assert_eq!(english_surface("iPhone", "iphone"), "iPhone");
+        assert_eq!(english_surface("VSCode", "vscode"), "VSCode");
+    }
+
+    #[test]
+    fn upper_marks_from_both_sides_are_kept() {
+        assert_eq!(english_surface("Javascript", "JavaScript"), "JavaScript");
+        assert_eq!(english_surface("Github", "github"), "GitHub");
+        assert_eq!(english_surface("windows", "WINDOWS"), "WINDOWS");
+    }
+
+    #[test]
+    fn a_different_length_is_left_alone() {
+        assert_eq!(english_surface("e-mail", "email"), "e-mail");
     }
 }

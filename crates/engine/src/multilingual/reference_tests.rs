@@ -92,6 +92,12 @@ fn exhaustive(input: &str, lexemes: &[Lexeme], enabled: &[Language]) -> Option<C
     Some(Conversion {
         segments,
         chinese_complete,
+        // 参考实现里所有词条的切换代价都是零，混合与中文路径的代价差因此是零。
+        advantage: if chinese_complete {
+            0
+        } else {
+            super::NO_CHINESE_PATH
+        },
     })
 }
 

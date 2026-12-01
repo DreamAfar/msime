@@ -736,7 +736,14 @@ impl InputSession {
         if items.iter().any(|row| row.word == text) {
             return;
         }
-        let position = if conversion.chinese_complete {
+        // 只有含英文段的混合路径才会因为更便宜而提前：日文边的代价仍是零，
+        // 拿它做这个比较会让中文日文混排整体前移，那是另一件事。
+        let english_leads = conversion.advantage < crate::multilingual::MIXED_LEAD_ADVANTAGE
+            && conversion
+                .segments
+                .iter()
+                .any(|segment| segment.language == crate::multilingual::Language::English);
+        let position = if conversion.chinese_complete && !english_leads {
             items
                 .iter()
                 .position(|row| {
