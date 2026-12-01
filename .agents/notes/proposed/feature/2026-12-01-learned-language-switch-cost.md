@@ -143,6 +143,28 @@ Status: proposed
 混合路径约 10273，差值约 −9900，混合上首位；`love` 与「裸着」是 −1116 对 8758。
 这两个数与真机观察一致，但 `18000` 与 `−2000` 都是按 A/B 组手算的起点，不是拟合值。
 
+## 第三轮：`zh_word` 语义与品牌词档（真机复测后）
+
+v2 包真机复测，`love`（A3）、`Windows`/`ISO`（A2）、`iPhone`/`iOS`（A1）都对了，
+但还剩两类：
+
+**含大写的短词仍输给中文。** `AI`（A4）→「癌魔」、`Zoom`（B4）→「作哦」、
+`Notion`（B7）→「挪提」。根因是 `zh_word` 特征的口径：它取「这段恰好也能拼成一个
+中文词」（`ai`→爱、`zoom`→作么、`notion`→挪提），于是含大写的英文边也被 `zhWord`
+罚贵 1500~3000，advantage 掉到 −2000 门槛之内。修法：**含大写时 `zh_word` 恒为 false**
+——中文拼音不含大写，按了 Shift 就明确不是拼音，不该因为「碰巧能读成中文」而罚。
+修后 `AI` advantage −4512、`Zoom` −6675、`Notion` −12316，全部翻盘。
+
+**品牌词词频项过重。** `VSCode`（A5/B5）、`GitHub`（B8）在词库里 weight=0（自定义
+词表写法，无统计），原 `frequency::cost` 按 `max(weight,1)` 给 18000，比生僻字还贵，
+永远输给中文。修法：weight≤0 按 `BRAND_WEIGHT=500000`（中等常见词）算，`VSCode`
+词频项从 18000 降到 4878。
+
+`MIXED_LEAD_ADVANTAGE = −2000` 门槛本轮**不动**：修复后所有含大写用例的 advantage
+都 < −2000，门槛依然有效。`jira`（B1）词库确实缺，属数据 curation，不在本轮代码范围。
+
+全小写路径不受影响：`has_upper=false` 时 `zh_word = chinese_hit`，与第二轮一致。
+
 ## Landing constraints
 
 原型是一次性整串解码，引擎是逐键解码，落地时按引擎语义重拟合而非照抄系数：
@@ -180,8 +202,9 @@ Status: proposed
   `switches` 与 `rank` 降为同代价时的次序，词面与范围仍是最后的稳定 tie-break。
   `Conversion` 增加 `advantage`（混合相对完整中文的代价差）与 `MIXED_LEAD_ADVANTAGE`。
 - `multilingual/dictionaries.rs`：新增 `switch::cost`（五维、定点到 1/1000 自然 logit）、
-  `frequency::cost`（词库权重换算成同一尺度）与 `english_surface`（词面大小写取并集）；
-  `convert_with_cases` 接收保留大小写的原始串与当前双拼方案；中文边与英文边都按词频定价。
+  `frequency::cost`（词库权重换算成同一尺度，weight≤0 的品牌词按 `BRAND_WEIGHT` 算）与
+  `english_surface`（词面大小写取并集）；`convert_with_cases` 接收保留大小写的原始串与当前
+  双拼方案；中文边与英文边都按词频定价；含大写时 `zh_word` 项失效（大写明确不是拼音）。
 - `session/candidates.rs`：`insert_multilingual_row` 在混合明显更便宜且含英文段时排到首位。
 - `session/candidates.rs`：`query_multilingual` 从只接受 `Quanpin` 放开到 `Quanpin | Shuangpin`。
 - 双拼的中文段按**逐跨度** `normalize_input` 解析，不做整串贪心边界对齐 ——

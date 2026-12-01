@@ -82,13 +82,18 @@ mod frequency {
     /// 每段的固定偏移，相当于把 e^18 权重上下的词都当成常见词。
     const OFFSET: f64 = 18_000.0;
     const SCALE: f64 = 1_000.0;
-    /// 权重 0（自定义词表里的品牌写法）按 1 算，不因为「没有统计」就占尽便宜。
-    const MIN_WEIGHT: i64 = 1;
+    /// 权重 0（自定义词表里的品牌写法，如 `VSCode`、`GitHub`）按中等常见词算，
+    /// 不要因为「没有统计」就按 1 把它打成比生僻字还贵——那会让品牌词永远输给中文。
+    const BRAND_WEIGHT: i64 = 500_000;
     const MIN_COST: f64 = -4_000.0;
     const MAX_COST: f64 = 30_000.0;
 
     pub(super) fn cost(weight: i64) -> i32 {
-        let weight = weight.max(MIN_WEIGHT) as f64;
+        let weight = if weight <= 0 {
+            BRAND_WEIGHT
+        } else {
+            weight
+        } as f64;
         (OFFSET - weight.ln() * SCALE).clamp(MIN_COST, MAX_COST).round() as i32
     }
 }
@@ -366,9 +371,11 @@ impl DictionaryComposer {
                     .as_bytes()
                     .get(range.end)
                     .is_some_and(u8::is_ascii_alphanumeric);
+                // `zh_word` 表达「这段被当作中文解释」；含大写字母的片段不可能是拼音，
+                // 即使它碰巧也能拼成一个中文词（`AI`→爱、`Zoom`→作么），也不该因此罚英文边。
                 let switch_cost = switch::cost(
                     range.len(),
-                    chinese_hit,
+                    chinese_hit && !has_upper,
                     has_upper,
                     all_upper,
                     next_letter,
@@ -475,8 +482,9 @@ mod frequency_tests {
     }
 
     #[test]
-    fn a_missing_weight_is_not_a_bargain() {
-        assert_eq!(frequency::cost(0), frequency::cost(1));
+    fn a_brand_word_without_statistics_is_priced_as_common_not_rare() {
+        // `VSCode`/`GitHub` 这类权重为 0 的品牌写法按中等常见词算，不能比生僻字还贵。
+        assert!(frequency::cost(0) < frequency::cost(2));
         assert!(frequency::cost(0) > frequency::cost(1_000_000));
     }
 }

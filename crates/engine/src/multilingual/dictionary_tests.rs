@@ -385,6 +385,26 @@ fn chinese_interpretation_is_preserved_for_an_ambiguous_mixed_alternative() {
 }
 
 #[test]
+fn a_shifted_english_word_is_not_penalized_for_also_reading_as_chinese() {
+    // `ai` 全小写是「爱」，但按了 Shift 的 `AI` 明确是英文：`zh_word` 项不该因为它也能
+    // 拼成中文词而罚英文边。词库里 `ai` 的品牌写法权重为 0，也走品牌词档而不是生僻词档。
+    let fixture = cold_fixture();
+    fixture.insert("ai", "爱", 1000);
+    Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
+        .unwrap()
+        .execute_batch("INSERT INTO english_words VALUES('ai','AI',0);")
+        .unwrap();
+    let converted =
+        DictionaryComposer::new(&fixture.paths, &[Language::Chinese, Language::English])
+            .convert_with_cases("nihaoai", "nihaoAI", None)
+            .expect("你好+AI 应能转换");
+    // 混合路径里 `AI` 段取英文，整句是「你好AI」。
+    assert_eq!(text(&converted), "你好AI");
+    // 英文边比中文「爱」便宜，混合路径相对完整中文「你好爱」才有优势（负数）。
+    assert!(converted.advantage < 0);
+}
+
+#[test]
 fn unselected_languages_and_missing_models_do_not_fill_unknown_tails() {
     let fixture = fixture();
     let mut composer =
