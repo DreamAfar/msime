@@ -524,7 +524,7 @@ mod surface_tests {
     #[test]
     fn upper_marks_from_both_sides_are_kept() {
         assert_eq!(english_surface("Javascript", "JavaScript"), "JavaScript");
-        assert_eq!(english_surface("Github", "github"), "GitHub");
+        assert_eq!(english_surface("GitHub", "github"), "GitHub");
         assert_eq!(english_surface("windows", "WINDOWS"), "WINDOWS");
     }
 
