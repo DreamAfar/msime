@@ -18,8 +18,8 @@ use crate::ime::online_batch::{
     replace_cached_online_candidate_batch, replace_online_candidate_batch,
 };
 use crate::lattice::decode::{
-    decode_pinned, BeamPrefixCache, BeamResume, BigramMemo, PinnedSpan, SentenceNgramTables,
-    SENTENCE_PATHS,
+    decode_pinned, BeamModel, BeamPrefixCache, BeamResume, BigramMemo, PinnedSpan,
+    SentenceNgramTables, BEAM_MODEL_WEIGHT, SENTENCE_PATHS,
 };
 use crate::lattice::merge::{
     decode_lattice, decode_lattice_borrowed, merge_decoded, merge_decoded_borrowed,
@@ -769,6 +769,16 @@ impl QuanpinDictionary {
         let mut options = self.sentence_tables.options(false);
         options.personal = Some(&*model);
         options.bigram_memo = Some(&self.bigram_memo);
+        // 与 26 键全拼整句一致，挂上句子打分器时让它在束搜索里给前缀打分，
+        // 否则混输中文段只有词频和 n 元表，口语化搭配（如「给你留言」）组不出来。
+        let sentence_scorer = self.sentence_scorer.0.clone();
+        let model_context = self.rescoring_context.clone();
+        options.beam_model = sentence_scorer.as_deref().map(|scorer| BeamModel {
+            scorer,
+            context: &model_context,
+            weight: BEAM_MODEL_WEIGHT,
+            memo: &self.beam_model_memo,
+        });
         let span_limit = options.span_limit;
         let database = &self.database;
         let lattice_spans = &mut self.lattice_span_cache;
@@ -797,6 +807,15 @@ impl QuanpinDictionary {
         // 神经重排要对多条候选打分，先让格解码多出几条。
         options.nbest = MAX_RERANK_PATHS;
         options.emit = MAX_RERANK_PATHS;
+        // 与 26 键全拼整句一致，挂上句子打分器时让它在束搜索里给前缀打分。
+        let sentence_scorer = self.sentence_scorer.0.clone();
+        let model_context = self.rescoring_context.clone();
+        options.beam_model = sentence_scorer.as_deref().map(|scorer| BeamModel {
+            scorer,
+            context: &model_context,
+            weight: BEAM_MODEL_WEIGHT,
+            memo: &self.beam_model_memo,
+        });
         let span_limit = options.span_limit;
         let database = &self.database;
         let lattice_spans = &mut self.lattice_span_cache;

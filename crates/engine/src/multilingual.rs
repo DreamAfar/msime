@@ -216,3 +216,7 @@ mod tests;
 #[cfg(test)]
 #[path = "multilingual/reference_tests.rs"]
 mod reference_tests;
+
+#[cfg(test)]
+#[path = "multilingual/rerank_tests.rs"]
+mod rerank_tests;
