@@ -116,6 +116,8 @@ fn bounded_search_matches_exhaustive_paths_for_all_language_subsets() {
                             text: format!("{language:?}{start}{end}"),
                             language,
                             rank: (next() % 4) as u16,
+                            // 参考实现只验证路径选择与结构序，切换代价一律为零。
+                            switch_cost: 0,
                         });
                     }
                 }

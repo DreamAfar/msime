@@ -20,6 +20,10 @@ pub struct Lexeme {
     pub text: String,
     pub language: Language,
     pub rank: u16,
+    /// 该词条带来的语言切换代价，单位是 1/100 个 logit，越小越像正确的语言切分。
+    /// 中文与日文恒为 0；英文由词库适配层按语言切换模型给出，见
+    /// `.agents/notes/proposed/feature/2026-12-01-learned-language-switch-cost.md`。
+    pub switch_cost: i32,
 }
 
 /// 完整路径里相邻同语言词条合成的片段，供后续转换与上屏保留语言边界。
@@ -42,7 +46,7 @@ pub const MAX_INPUT_BYTES: usize = 96;
 /// 每次解码的词条数上限，包含无效词条，防止无效数据绕过预算。
 pub const MAX_LEXEMES: usize = 4096;
 
-/// 选择完整混合路径。词条数、切换数、同读音名次依次更少者优先；完整单语言
+/// 选择完整混合路径。切换代价、词条数、切换数、同读音名次依次更少者优先；完整单语言
 /// 路径的词条更少时不拼凑混合候选，同数时保留混合备选。未选语言、无效范围和空文字不参与搜索。
 ///
 /// 返回的片段覆盖全部输入并至少涉及两种语言。没有路径或超出预算时返回 `None`，
@@ -80,11 +84,12 @@ pub fn decode(input: &str, lexemes: &[Lexeme], enabled: &[Language]) -> Option<C
                 let target_slot = (used | (1 << language)) * 3 + language;
                 let switches = previous.switches + usize::from(used != 0 && last != language);
                 let rank = previous.rank + usize::from(lexeme.rank);
+                let cost = previous.cost + lexeme.switch_cost;
                 let target = &mut states[lexeme.input.end][target_slot];
                 // 成本已经更差时不复制整条前缀，同成本仍按原有稳定序比较。
                 if target.as_ref().is_some_and(|old| {
-                    (previous.lexemes.len() + 1, switches, rank)
-                        > (old.lexemes.len(), old.switches, old.rank)
+                    (cost, previous.lexemes.len() + 1, switches, rank)
+                        > (old.cost, old.lexemes.len(), old.switches, old.rank)
                 }) {
                     continue;
                 }
@@ -92,6 +97,7 @@ pub fn decode(input: &str, lexemes: &[Lexeme], enabled: &[Language]) -> Option<C
                 path.lexemes.push(index);
                 path.switches = switches;
                 path.rank = rank;
+                path.cost = cost;
                 if target
                     .as_ref()
                     .is_none_or(|old| path.precedes(old, lexemes))
@@ -155,11 +161,12 @@ struct Path {
     lexemes: Vec<usize>,
     switches: usize,
     rank: usize,
+    cost: i32,
 }
 
 impl Path {
     fn precedes(&self, other: &Self, lexemes: &[Lexeme]) -> bool {
-        let cost = |path: &Self| (path.lexemes.len(), path.switches, path.rank);
+        let cost = |path: &Self| (path.cost, path.lexemes.len(), path.switches, path.rank);
         let order = cost(self).cmp(&cost(other));
         if !order.is_eq() {
             return order.is_lt();

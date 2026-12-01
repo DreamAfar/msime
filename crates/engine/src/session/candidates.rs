@@ -699,10 +699,12 @@ impl InputSession {
         MixedJapaneseRow { item, lead }
     }
 
-    /// 只在全串普通全拼里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 只在全串普通全拼或双拼组字里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 双拼按当前方案逐跨度解析中文段，英文词面按用户实际按键的大小写定价。
     fn query_multilingual(&mut self) -> Option<crate::multilingual::Conversion> {
+        let scheme = self.scheme();
         if !self.mixed_candidates_enabled
-            || self.scheme() != SchemeType::Quanpin
+            || !matches!(scheme, SchemeType::Quanpin | SchemeType::Shuangpin)
             || self.local_mode != LocalInputMode::None
             || self.dedicated_english
             || self.prefix_active
@@ -712,9 +714,13 @@ impl InputSession {
         {
             return None;
         }
+        let shuangpin = matches!(scheme, SchemeType::Shuangpin).then(|| self.shuangpin_profile());
+        let request = self.engine.request();
+        let input = request.raw_input.clone();
+        let cases = request.raw_input_with_cases.clone();
         self.multilingual
             .as_mut()?
-            .convert(&self.engine.request().raw_input)
+            .convert_with_cases(&input, &cases, shuangpin)
     }
 
     /// 完整中文解释在前，混合路径作为备选；已有同文行保留自己的来源。

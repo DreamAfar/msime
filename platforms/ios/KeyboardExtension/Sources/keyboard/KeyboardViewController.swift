@@ -1072,6 +1072,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitHorizontalSizeClass.self]) {
       (controller: KeyboardViewController, previous: UITraitCollection) in controller.refreshTraits(previous)
     }
+    // TEST ONLY —— 中英整句混输验收包的临时默认值：没打开过 App 的机器在这里补一次，必须在 `session` 建起来读文档之前。
+    MixedInputTestDefaults.seedIfNeeded()
     // 先准备会话的选项（`sessionMemory` 随之读数），再读数做别的：与 `sessionMemory` 之差是 `loadView` 的开销，与下面 `keyboard_built` 之差是建键盘界面的开销。
     _ = sessionMemory
     let loadedMemory = DiagnosticLog.MemorySample.current()
