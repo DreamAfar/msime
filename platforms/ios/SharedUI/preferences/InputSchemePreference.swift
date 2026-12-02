@@ -425,10 +425,10 @@ enum InputSchemePreference {
         let initial = ChineseInputScheme.allCases.filter {
           (optInEnabled || !ChineseInputScheme.optInSchemes.contains($0)) && $0.isOfferedByEdition
         }
-        return initial.isEmpty ? [.editionFallback] : initial
+        return withTestingSchemes(initial)
       }
       let enabled = ChineseInputScheme.allCases.filter { stored.contains($0.rawValue) && $0.isOfferedByEdition }
-      return enabled.isEmpty ? [.editionFallback] : enabled
+      return withTestingSchemes(enabled)
     }
     set {
       let ordered = ChineseInputScheme.allCases.filter { newValue.contains($0) && $0.isOfferedByEdition }
@@ -436,6 +436,16 @@ enum InputSchemePreference {
       defaults.set(enabled.map(\.rawValue), forKey: enabledSchemesKey)
       scheme = scheme
     }
+  }
+
+  /// 出测试包时把 `NineKeyShuangpinTestDefaults.alwaysEnabled` 并进启用列表，让键盘的「输入方式」面板能直接切过去。
+  /// 这个常量是空的（正式代码）时原样返回；顺序仍按 `allCases`，本版本不提供的入口照样过滤掉。
+  private static func withTestingSchemes(_ schemes: [ChineseInputScheme]) -> [ChineseInputScheme] {
+    let extra = NineKeyShuangpinTestDefaults.alwaysEnabled
+    let merged = extra.isEmpty
+      ? schemes
+      : ChineseInputScheme.allCases.filter { (schemes.contains($0) || extra.contains($0)) && $0.isOfferedByEdition }
+    return merged.isEmpty ? [.editionFallback] : merged
   }
 
   /// 键盘扩展只列出当前能运行的方案：缺粤拼、注音、笔画词库或五笔码表时先隐藏，启用列表保留，资源包装好后再出现。没有 Engine 的主 App 无法判断随包资源，仍保留全部启用方案，设置页不会因暂时缺资源改写用户选择。
