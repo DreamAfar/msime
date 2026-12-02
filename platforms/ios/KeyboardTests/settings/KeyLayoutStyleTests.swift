@@ -544,7 +544,7 @@ final class KeyLayoutStyleTests: XCTestCase {
     }
   }
 
-  /// 九键各样式，笔画沿用九键外框也跟着九键的样式；九键双拼字母层的 0 跟在空格后面；九键外框对「隐藏中/英键」豁免，语言键始终在。数字层不跟样式，按 `TouchBottomRowLayout.nineKeyDigits` 排，同样豁免隐藏开关，中/英 键在数字层印句点。右侧大回车换的是整个外框，见 `testTallReturnFrame`。
+  /// 九键各样式，笔画沿用九键外框也跟着九键的样式；九键双拼字母层把 0 并进空格那一格（底行只有空格，键面自己带 0 和韵母）；九键外框对「隐藏中/英键」豁免，语言键始终在。数字层不跟样式，按 `TouchBottomRowLayout.nineKeyDigits` 排，同样豁免隐藏开关，中/英 键在数字层印句点。右侧大回车换的是整个外框，见 `testTallReturnFrame`。
   func testNineKeyStylesDrawTheTable() throws {
     for scheme in [ChineseInputScheme.nineKey, .nineKeyShuangpin, .stroke] {
       select(scheme)
@@ -555,9 +555,9 @@ final class KeyLayoutStyleTests: XCTestCase {
           KeyboardLayoutPreference.hideLanguageKey = hidesLanguage
           XCTAssertTrue(write(TouchKeyLayoutStyle(nineKey: style)))
           let controller = keyboard()
-          // 九键字母层豁免隐藏开关：语言键无论开关都在。
+          // 九键字母层豁免隐藏开关：语言键无论开关都在。九键双拼的 0 并进空格那一格，字母层没有单独的 0。
           try assertBottomRow(controller, matches: TouchBottomRowLayout.nineKey(
-            style, globe: controller.needsInputModeSwitchKey, zero: scheme == .nineKeyShuangpin, language: true),
+            style, globe: controller.needsInputModeSwitchKey, zero: false, language: true),
                               "\(scheme.rawValue) \(style.rawValue) hidesLanguage=\(hidesLanguage)")
           XCTAssertFalse(try button("bottomLanguageKey", in: controller).isHidden)
           if scheme == .nineKey && !hidesLanguage { attach(controller, "9 键 \(style.title)") }
@@ -1313,7 +1313,8 @@ final class KeyLayoutStyleTests: XCTestCase {
         XCTAssertEqual(layer.kind, kind ?? .twentySixKey, label)
         XCTAssertEqual(face.styled, kind != nil, label)
         XCTAssertEqual(face.letterGrid, LetterKeyGrid.of(scheme, shuangpinLayout: shuangpin, wubiLayout: wubi), label)
-        XCTAssertEqual(face.nineKeyZero, scheme == .nineKeyShuangpin, label)
+        // 三参初始化不读九键双拼方案表，按合并后的常态不单画 0；0 上还带声母的自定义表走 `init(in:)`，见下面的用例。
+        XCTAssertFalse(face.nineKeyZero, label)
       }
     }
 
@@ -1349,6 +1350,27 @@ final class KeyLayoutStyleTests: XCTestCase {
     ]
     XCTAssertEqual(KeyboardPreviewFace(in: eighteen).letterGrid, .eighteenKey)
     XCTAssertFalse(KeyboardPreviewFace(in: eighteen).nineKey)
+  }
+
+  /// 预览底行的 0 与键盘一致：米旮旯 2（不用 0）、米旮旯 3 与辜氏 2 低重码（0 上只有韵母）都已把 0 并进空格，不单画；
+  /// 只有 0 上还带声母的自定义表要留着，藏掉就按不到了。
+  func testPreviewDrawsTheNineKeyZeroOnlyForTablesThatNeedIt() throws {
+    func document(_ profile: String, table: NineKeyShuangpinLayout.Table? = nil) -> [String: Any] {
+      var document: [String: Any] = [
+        "touch_keyboard_schemes": ["selected": "nine_key_shuangpin", "enabled": ["nine_key_shuangpin"]],
+        NineKeyShuangpinLayout.profileKey: profile,
+      ]
+      if let table { document[NineKeyShuangpinLayout.tableKey] = table }
+      return document
+    }
+    XCTAssertFalse(KeyboardPreviewFace(in: document("migala2")).nineKeyZero)
+    XCTAssertFalse(KeyboardPreviewFace(in: document("migala3")).nineKeyZero)
+    XCTAssertFalse(KeyboardPreviewFace(in: document("gushi2_low")).nineKeyZero)
+
+    var table = try MetasequoiaInputSessionBridge.nineKeyShuangpinLayout(profile: "migala3").table
+    table["initials"]?["b"] = "0"
+    XCTAssertTrue(KeyboardPreviewFace(in: document("custom", table: table)).nineKeyZero,
+                  "0 上还有声母时键盘必须留着这一格，预览也要画")
   }
 
   /// 26 键样式只作用于中文方案：日文罗马字、韩文、越南文和藏文的 26 键不跟随样式选择，固定画标准底行（123 | 符 | 。 | 空格 | ， | 中 | 回车），长空格也不把 符 挪到工具栏。测试宿主没带某种语言的资源、选不上时跳过它。
@@ -1542,9 +1564,9 @@ final class KeyLayoutStyleTests: XCTestCase {
 
   // MARK: - 右侧大回车
 
-  /// 九键「右侧大回车」的外框：符 在符号栏正下方、与符号栏同宽；123 到 中/英 这几格正好在九宫格下方、与它左右对齐，空格占剩下的宽度；右列是 ⌫ 和中间键，回车从第三格伸到底行、两倍高中间无缝，底行原来回车的位置留给它；右列的 ！ 让出位置，接到符号栏末尾。九键双拼和笔画用同一个外框，九键双拼的 0 照旧跟在空格后面；九键外框豁免隐藏开关，中/英 键始终在、空格不变宽。
+  /// 九键「右侧大回车」的外框：符 在符号栏正下方、与符号栏同宽；123 到 中/英 这几格正好在九宫格下方、与它左右对齐，空格占剩下的宽度；右列是 ⌫ 和中间键，回车从第三格伸到底行、两倍高中间无缝，底行原来回车的位置留给它；右列的 ！ 让出位置，接到符号栏末尾。九键双拼和笔画用同一个外框，九键双拼的 0 并进空格那一格，底行与拼音九键完全相同；九键外框豁免隐藏开关，中/英 键始终在、空格不变宽。
   func testTallReturnFrame() async throws {
-    // 拼音九键标准底行上量到的键宽，按是否隐藏中/英记。九键双拼的标准底行多一个 0，右侧大回车仍按拼音九键那一行定宽，所以拿拼音九键量到的比。
+    // 拼音九键标准底行上量到的键宽，按是否隐藏中/英记。九键双拼把 0 并进空格，标准底行与拼音九键一样，仍拿拼音九键量到的比。
     var pinyinStandard: [Bool: [String: CGFloat]] = [:]
     for scheme in [ChineseInputScheme.nineKey, .nineKeyShuangpin, .stroke] {
       select(scheme)
@@ -1562,10 +1584,8 @@ final class KeyLayoutStyleTests: XCTestCase {
         try await restyle(controller, TouchKeyLayoutStyle(nineKey: .tallReturn), label) { self.shown(tall) }
         try assertTallReturnFrame(controller, digits: false, standard: standard, label)
         XCTAssertEqual(visibleBottomRow(controller).map(\.slot), TouchBottomRowLayout.nineKeyTallReturn(
-          globe: controller.needsInputModeSwitchKey, zero: scheme == .nineKeyShuangpin, language: true).map(\.slot), label)
-        if scheme != .nineKeyShuangpin {
-          XCTAssertFalse(shown(try button("nineKeyZero", in: controller)), label)
-        }
+          globe: controller.needsInputModeSwitchKey, zero: false, language: true).map(\.slot), label)
+        XCTAssertFalse(shown(try button("nineKeyZero", in: controller)), label)
         // ！ 接在符号栏默认标点的末尾。
         let sidebar = try view("nineKeySidebar", in: controller)
         let marks = descendants(sidebar).compactMap { $0 as? UIButton }.filter { shown($0) }

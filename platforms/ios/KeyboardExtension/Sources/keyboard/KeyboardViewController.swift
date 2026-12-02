@@ -384,8 +384,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var symbolLayerToggle: UIButton?
   /// 123 层的表情键，在底行里紧挨回到字母的那个键。
   private var layerEmojiButton: UIButton!
-  /// 九键外框底行的 0，位于空格键和回车之间。
+  /// 九键外框底行的 0，位于空格键和回车之间。九键双拼的字母层不画它（`nineKeyLetterZeroHidden`）：0 并进了空格，或者方案不用 0。
   private var nineKeyZeroButton: UIButton!
+  /// 并进空格的 0 和它的韵母，画在空格键上下边缘（`updateSpaceZeroHints`）；不并时都藏着。
+  private var spaceZeroHint: UILabel?
+  private var spaceFinalsHint: UILabel?
   /// 九键外框右列的中间键：拼音网格上是分词，其数字层上是句点，笔画键旁边是重输。
   private var nineKeyMiddleButton: UIButton?
   /// 拼音网格 1 键放进候选条的常用标点；为空时候选条画 Engine 的候选。下一次 `render` 换回 Engine 的候选。
@@ -1072,6 +1075,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitHorizontalSizeClass.self]) {
       (controller: KeyboardViewController, previous: UITraitCollection) in controller.refreshTraits(previous)
     }
+    // TEST ONLY —— 中英整句混输验收包的临时默认值：没打开过 App 的机器在这里补一次，必须在 `session` 建起来读文档之前。
+    MixedInputTestDefaults.seedIfNeeded()
     // 先准备会话的选项（`sessionMemory` 随之读数），再读数做别的：与 `sessionMemory` 之差是 `loadView` 的开销，与下面 `keyboard_built` 之差是建键盘界面的开销。
     _ = sessionMemory
     let loadedMemory = DiagnosticLog.MemorySample.current()
@@ -1793,7 +1798,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     japaneseGlobe.addTarget(
       self, action: #selector(handleInputModeButton(_:event:)), for: .allTouchEvents)
     let japaneseSpace = makeKey(title: "空白", accessibilityLabel: "空白") { [weak self] in
-      self?.countKeyPress(TypingKeyID.space)
+      // 统计记在 `handleSpace` 里，与底行的空格同一处。
       self?.handleSpace()
     }
     japaneseSpace.accessibilityIdentifier = "japaneseSpace"
@@ -2615,6 +2620,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
           let face = nineKeyShuangpinLayout?.keys.first { $0.key == String(key.digit) }
           key.button.configuration?.title = String(key.digit)
           key.button.configuration?.subtitle = digits ? nil : face?.compactHint
+          // 有 subtitle 时 `titleAlignment` 默认 `.automatic`，UIKit 会按文本的自然对齐（数字标题在中文字库里偏左）
+          // 去排 title 和 subtitle，键面数字因此整体偏向按键左侧、且随韵母长短偏得多少不一。显式居中，两层切换时位置也不再跳。
+          key.button.configuration?.titleAlignment = .center
           key.button.configuration?.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
             attributes.font = .systemFont(ofSize: 11)
@@ -4374,6 +4382,30 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return label
   }
 
+  /// 空格键上下边缘的小字：并进空格的 0（上）和它的韵母（下）。键面本身（麦克风与方案短名）居中，两行小字贴着上下边，
+  /// 互不重叠；太长的韵母缩小字号，不撑开按键。只在九键双拼把 0 并进空格时显示（`updateSpaceZeroHints`）。
+  private func attachSpaceEdgeHint(to button: UIButton, top: Bool) -> UILabel {
+    let label = UILabel()
+    label.font = .systemFont(ofSize: 9, weight: .regular)
+    label.textColor = KeyboardTheme.current.secondary
+    label.textAlignment = .center
+    label.numberOfLines = 1
+    label.adjustsFontSizeToFitWidth = true
+    label.minimumScaleFactor = 0.75
+    label.isHidden = true
+    label.isAccessibilityElement = false
+    label.translatesAutoresizingMaskIntoConstraints = false
+    button.addSubview(label)
+    NSLayoutConstraint.activate([
+      label.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+      label.widthAnchor.constraint(lessThanOrEqualTo: button.widthAnchor, constant: -8),
+      top
+        ? label.topAnchor.constraint(equalTo: button.topAnchor, constant: 1)
+        : label.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -1),
+    ])
+    return label
+  }
+
   private func makeSymbolRow(_ symbols: [String]) -> UIStackView {
     let row = makeRow()
     for symbol in symbols {
@@ -5392,6 +5424,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     space.accessibilityIdentifier = "spaceKey"
     spaceButton = space
     row.addArrangedSubview(space)
+    // 九键双拼把 0 并进这一格后，键面照百度那样三行排开：上面 0、中间 空格（麦克风和方案短名）、下面韵母，互不重叠。
+    spaceZeroHint = attachSpaceEdgeHint(to: space, top: true)
+    spaceZeroHint?.accessibilityIdentifier = "spaceZeroHint"
+    spaceFinalsHint = attachSpaceEdgeHint(to: space, top: false)
+    spaceFinalsHint?.accessibilityIdentifier = "spaceFinalsHint"
     // 分离式键盘右半的空格：轻点、滑动移动光标和无障碍操作都与左边那个相同，宽度也相同；不分离时隐藏（中缝由 installSplitGaps 插在两者之间）。
     let splitSpace = makeSpaceKey()
     splitSpace.accessibilityIdentifier = "splitSpaceKey"
@@ -5688,8 +5725,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// 底部那一排的空格键：轻点输入空格或选词，左右滑动移动光标（`handleSpacePan`）。分离式键盘的两个空格都由这里做出来。
   private func makeSpaceKey() -> UIButton {
+    // 统计记在 `handleSpace` 里：九键双拼里这一下可能是 0 键而不是空格（`handleSpace` 里那一段），那一下要记成 0。
     let space = makeKey(title: "空格", accessibilityLabel: "空格") { [weak self] in
-      self?.countKeyPress(TypingKeyID.space)
       self?.handleSpace()
     }
     (space as? KeyboardKeyButton)?.pressSoundClass = .space
@@ -5756,6 +5793,28 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// 底部那一排的两个空格键和数字层右列的空格；第二个只在分离式键盘里显示，第三个只在数字键盘「空格在右列」时显示，标题随第一个一起更新。
   private var spaceKeys: [UIButton] {
     [spaceButton, splitSpaceButton, numberPadColumnSpace].compactMap { $0 }
+  }
+
+  /// 九键双拼方案里 0 键的键面，与 1–9 取自同一张表；方案没用到 0（米旮旯 2）时为 nil。
+  private var nineKeyZeroFace: NineKeyShuangpinLayout.Key? {
+    nineKeyShuangpinLayout?.keys.first { $0.key == "0" }
+  }
+
+  /// 九键双拼把 0 并进空格那一格：0 上只放韵母（米旮旯 3 的 u / ü / ei、辜氏 2 低重码的 in / ing / eng）时，
+  /// 底行不再单画 0，空格变宽、键面自己带 0 与韵母提示，还差韵母键 0 时空格就是 0（`handleSpace`）。
+  /// 0 上还有声母或零声母编码的自定义表不并：那时 0 还要给一个音节开头，藏掉就按不到了。
+  private var nineKeySpaceTakesZero: Bool {
+    guard inputScheme == .nineKeyShuangpin, let zero = nineKeyZeroFace else { return false }
+    return !zero.finals.isEmpty && zero.initials.isEmpty && !zero.zero_initial
+  }
+
+  /// 九键双拼的字母层不单画 0：0 上的码全交给空格了（`nineKeySpaceTakesZero`，米旮旯 3、辜氏 2 低重码），
+  /// 或者方案压根不用 0（米旮旯 2，表里没有这个键）——两种情况下它都只是白占一格。
+  /// 0 上还有声母或零声母编码的自定义表留着，藏掉就按不到了。数字层的 0 是数字键，不看这个。
+  private var nineKeyLetterZeroHidden: Bool {
+    guard inputScheme == .nineKeyShuangpin else { return false }
+    guard let zero = nineKeyZeroFace else { return true }
+    return zero.initials.isEmpty && !zero.zero_initial
   }
 
   private func makeDeleteKey() -> UIButton {
@@ -6743,7 +6802,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         space.accessibilityLabel = japanese ? face.label : "空格"
       }
     }
+    updateSpaceZeroHints()
     japaneseKeys?.setComposing(hasComposition)
+  }
+
+  /// 并进空格的 0 和它的韵母：九键双拼的 0 上只有韵母时（`nineKeySpaceTakesZero`）画在空格键的上下边缘，其余时候藏着。
+  /// 键面不单独画 0，所以读屏把「也输入 0」连同韵母说进空格的值里，用户才知道这一格也当 0 用。
+  private func updateSpaceZeroHints() {
+    // 数字层照旧单画 0（数字键），空格上不再重复写一遍。
+    let zero = nineKeySpaceTakesZero && !showsSymbols ? nineKeyZeroFace : nil
+    let hidden = zero == nil
+    if spaceZeroHint?.isHidden != hidden { spaceZeroHint?.isHidden = hidden }
+    if spaceFinalsHint?.isHidden != hidden { spaceFinalsHint?.isHidden = hidden }
+    let finals = zero.map { $0.finals.joined(separator: " ") } ?? ""
+    if spaceZeroHint?.text != "0" { spaceZeroHint?.text = "0" }
+    if spaceFinalsHint?.text != finals { spaceFinalsHint?.text = finals }
+    let color = KeyboardTheme.current.secondary
+    if spaceZeroHint?.textColor != color { spaceZeroHint?.textColor = color }
+    if spaceFinalsHint?.textColor != color { spaceFinalsHint?.textColor = color }
+    let value = zero.map { "也输入 0，韵母 " + $0.finals.joined(separator: " ") }
+    if spaceButton?.accessibilityValue != value { spaceButton?.accessibilityValue = value }
   }
 
   /// 空格键上的麦克风线框图标，尺寸取 Android 的 `SpaceKeyFace.MIC_DP`。
@@ -8664,9 +8742,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // 右列中间键退回「.」；九键字母层藏掉它同样只会被空格吃掉份额、没有收益。
       let hidesLanguage = !KeyboardLayoutPreference.geometry.showsBottomLanguage && !nineKeyFrame
       let showsLanguage = !hidesLanguage
+      // 九键双拼的字母层不单画 0（`nineKeyLetterZeroHidden`）：0 上只有韵母时它那一格并给空格，空格键面自己带 0 和韵母提示；
+      // 方案不用 0（米旮旯 2）时同样是白占一格，直接不画。数字层的 0 仍是数字键，照旧画。
+      let hidesLetterZero = !showsSymbols && nineKeyLetterZeroHidden
       let styledRow = styledBottomRow(style: style, letterRows: letterRowsShown, letterGrid: fourteenKeyRows,
                                       numberPad: numberPad, nineKeyDigits: numberPad && (nineKey || strokes || symbolFirstSource),
-                                      tallReturn: tallReturn, language: showsLanguage)
+                                      tallReturn: tallReturn, language: showsLanguage)?
+        .filter { !(hidesLetterZero && $0.slot == .zero) }
       // 「中/英键放在空格左边」（`touch_language_key_side`）：手机底行（26 键一族、14/18 键、大千、手写）和九键外框（字母层、数字层、借来的数字九宫格、右侧大回车）在其余排法之后把中/英排到空格左边；iPad 全尺寸底行、123 / #+= 层不动，隐藏了中/英键时不起作用。
       let languageLeft = activeKeyLayoutStyle.languageKeySide == .left && showsLanguage && (style == .phone || style == .nineKey)
       let styledSlots = Set(styledRow?.map(\.slot) ?? [])
@@ -8735,7 +8817,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         }
         key.cornerHint = layerComma ? (symbolLayerIsChinese ? "。" : ".") : nil
       }
-      nineKeyZeroButton.isHidden = style != .nineKey || (!showsSymbols && inputScheme != .nineKeyShuangpin)
+      // 字母层只有九键双拼可能单画 0（`nineKeyLetterZeroHidden`）：米旮旯 2 不用 0，其余内置方案已并进空格，
+      // 自定义表把 0 当声母或零声母时才留着。九键全拼、笔画的字母层本来就没有 0；数字层的 0 是数字键，照旧画。
+      let showsLetterZero = inputScheme == .nineKeyShuangpin && !nineKeyLetterZeroHidden
+      nineKeyZeroButton.isHidden = style != .nineKey || (!showsSymbols && !showsLetterZero)
       bottomLanguageButton?.isHidden = style == .symbolLayer || hidesLanguage
       // 中/英 键的显隐定下来之后，再定它在数字九宫格上是不是句点键，以及右列中间键是 . 还是 =。
       applyLanguageKeyFace()
@@ -9491,7 +9576,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func handleSpace() {
     session.flushPendingCharacters()
     flushDeferredInputSnapshot()
-    if !handwriting.isHidden && handwriting.hasInk { _ = handwriting.commitFirst(); return }
+    if !handwriting.isHidden && handwriting.hasInk {
+      countKeyPress(TypingKeyID.space)
+      _ = handwriting.commitFirst()
+      return
+    }
+    // 九键双拼把 0 并进空格那一格（米旮旯 3 的 u / ü / ei 在 0 键上）：还差韵母键 0 时，空格先接这一位，音节打满以后再按空格才上屏。
+    // 这一位到底算不算 0 由 Engine 判断（`space_takes_the_zero_key`），键面画在哪一格都不影响组码；统计与单独按 0 一样记在 0 键上。
+    if inputScheme == .nineKeyShuangpin && !isInLocalMode && hasComposition {
+      let snapshot = session.handleCharacter(" ")
+      if snapshot.isHandled {
+        countKeyPress(numberPadKeyID(0))
+        playInputClick()
+        render(snapshot)
+        return
+      }
+    }
+    countKeyPress(TypingKeyID.space)
     playInputClick(.space)
     // A space right after a committed Chinese mark rewrites it as ASCII and is swallowed: the
     // user is correcting the mark they just typed, not typing a mark and then a space. Checked
