@@ -658,3 +658,90 @@ fn simultaneous_japanese_mixing_never_waits_for_the_background_model() {
         "你好"
     );
 }
+
+/// `ai` 这一段只能取 `AI`：整串能切成音节，英文边不许跨过边界把 `mo` 的 `m` 吃掉。
+/// `aim` 的词频给得比 `AI` 高一个量级，只有边界限制才能让它出局。
+fn boundary_fixture() -> Fixture {
+    let fixture = cold_fixture();
+    fixture
+        .insert("wo", "我", 1000)
+        .insert("zai", "在", 1000)
+        .insert("shi'yong", "使用", 10000)
+        .insert("ai", "爱", 100)
+        .insert("mo'shi", "模式", 1000)
+        .insert("de", "的", 100)
+        .insert("shu'ru'fa", "输入法", 10000);
+    let english = fixture.paths.dictionary(assets::ENGLISH_DICTIONARY);
+    Connection::open(english)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO english_words VALUES('ai','AI',1000),('aim','aim',10000000);",
+        )
+        .unwrap();
+    fixture
+}
+
+#[test]
+fn english_edges_stop_at_syllable_boundaries() {
+    let fixture = boundary_fixture();
+    let mut composer =
+        DictionaryComposer::new(&fixture.paths, &[Language::Chinese, Language::English]);
+    let conversion = composer.convert("aimoshideshurufa").expect("应给出混合路径");
+    assert_eq!(text(&conversion), "AI模式的输入法");
+    assert_eq!(
+        conversion.segments.first().map(|span| span.input.clone()),
+        Some(0..2)
+    );
+}
+
+/// 整串切不出音节时不加边界限制：`docker` 仍是整词，不退回 `dock`。
+#[test]
+fn unsegmentable_input_still_lets_english_cross_syllables() {
+    let fixture = cold_fixture();
+    fixture.insert("shang", "上", 1000);
+    let english = fixture.paths.dictionary(assets::ENGLISH_DICTIONARY);
+    Connection::open(english)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO english_words VALUES('dock','dock',100),('docker','docker',10000000);",
+        )
+        .unwrap();
+    let mut composer =
+        DictionaryComposer::new(&fixture.paths, &[Language::Chinese, Language::English]);
+    let conversion = composer.convert("dockershang").expect("应给出混合路径");
+    assert_eq!(text(&conversion), "docker上");
+}
+
+/// 分段点选后当前串以英文开头，候选里直接给出 `AI`，选中只消耗这一段。
+#[test]
+fn session_offers_the_leading_english_segment_after_picking_the_chinese_prefix() {
+    let fixture = boundary_fixture();
+    let mut session = input_session(&fixture, &[Language::Chinese, Language::English]);
+    type_input(&mut session, "wozaishiyongaimoshideshurufa");
+    for word in ["我", "在", "使用"] {
+        let seat = session
+            .snapshot()
+            .candidates
+            .iter()
+            .position(|row| row.word == word)
+            .unwrap_or_else(|| panic!("候选里没有「{word}」"));
+        session.select(seat);
+    }
+    let snapshot = session.snapshot();
+    let seat = snapshot
+        .candidates
+        .iter()
+        .position(|row| row.word == "AI")
+        .expect("分段后应给出开头的英文段");
+    assert_eq!(snapshot.candidates[seat].source as u8, 18);
+    assert_eq!(snapshot.candidates[seat].pinyin, "ai");
+    // 先落盘前面三次点选排队的 n-gram，只比较这一行上屏写了什么。
+    crate::user_dictionary::ngram_store::flush_all();
+    let before = journal_bytes(&fixture);
+    let selected = session.select(seat);
+    assert_eq!(selected.commit.as_deref(), Some("AI"));
+    assert_eq!(session.snapshot().editing_text, "moshideshurufa");
+    // 英文段与整句混合行一样不调词频、不写用户词库。
+    crate::user_dictionary::ngram_store::flush_all();
+    assert_eq!(journal_bytes(&fixture), before);
+}

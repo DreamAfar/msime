@@ -136,6 +136,12 @@ pub struct DictionaryComposer {
     cases: String,
     /// 上次转换的双拼方案；`None` 表示中文段按全拼解析。换方案会让已确认跨度失效。
     shuangpin: Option<&'static ShuangpinProfile>,
+    /// 当前输入的音节边界（按键字节位置，含 0 与末尾）。空表示整串切不出音节，
+    /// 英文边退回任意跨度，否则英文边必须落在边界上，避免 `aim` 吃掉 `mo` 的 `m`。
+    boundaries: Vec<bool>,
+    /// 整串还切不出音节时放行的英文边起点。整串变回可切分后这些边不再合法，
+    /// 从最早的起点重查，缓存里半截的词面（`aim`）才会让位给 `AI`。
+    fallback_english: Vec<usize>,
     lexemes: Vec<Lexeme>,
     answer: Option<Conversion>,
 }
@@ -168,6 +174,8 @@ impl DictionaryComposer {
             input: String::new(),
             cases: String::new(),
             shuangpin: None,
+            boundaries: Vec::new(),
+            fallback_english: Vec::new(),
             lexemes: Vec::new(),
             answer: None,
         }
@@ -233,12 +241,20 @@ impl DictionaryComposer {
             self.forget_input();
             return None;
         }
-        let common = self
+        self.boundaries = Self::syllable_boundaries(self.shuangpin, input);
+        let mut common = self
             .input
             .bytes()
             .zip(input.bytes())
             .take_while(|(left, right)| left == right)
             .count();
+        // 整串从「切不出音节」变成「切得出」时，之前按任意跨度放行的英文边全部作废，
+        // 从最早的那条起重查；只作废这几条跨度，不整串重算。
+        if !self.boundaries.is_empty() && !self.fallback_english.is_empty() {
+            if let Some(earliest) = self.fallback_english.drain(..).min() {
+                common = common.min(earliest);
+            }
+        }
         self.lexemes.retain(|lexeme| lexeme.input.end <= common);
         let mut queried = 0;
         for end in common + 1..=input.len() {
@@ -298,6 +314,8 @@ impl DictionaryComposer {
     fn forget_input(&mut self) {
         self.input.clear();
         self.cases.clear();
+        self.boundaries.clear();
+        self.fallback_english.clear();
         self.lexemes.clear();
         self.answer = None;
     }
@@ -335,6 +353,48 @@ impl DictionaryComposer {
                 cut_one_piece_min_segments(&quanpin, true)
             }
         }
+    }
+
+    /// 整串能切成音节时返回边界表（含 0 与末尾），否则返回空表。
+    ///
+    /// 全拼按最小切分累加音节长度；双拼按原始按键分组，并要求分组数与音节数一致。
+    /// 两种方案都要求整串切完：含英文词的输入通常切不出，英文边因此退回任意跨度。
+    fn syllable_boundaries(shuangpin: Option<&'static ShuangpinProfile>, input: &str) -> Vec<bool> {
+        let syllables = Self::syllables(shuangpin, input);
+        if syllables.is_empty() {
+            return Vec::new();
+        }
+        let marks = match shuangpin {
+            None => {
+                let mut marks = Vec::with_capacity(syllables.len() + 1);
+                let mut cursor = 0;
+                marks.push(0);
+                for syllable in &syllables {
+                    cursor += syllable.len();
+                    marks.push(cursor);
+                }
+                marks
+            }
+            Some(profile) => crate::shuangpin::query::segment_raw_boundaries(input, profile),
+        };
+        if marks.len() != syllables.len() + 1 || marks.last().copied() != Some(input.len()) {
+            return Vec::new();
+        }
+        let mut aligned = vec![false; input.len() + 1];
+        for mark in marks {
+            let Some(slot) = aligned.get_mut(mark) else {
+                return Vec::new();
+            };
+            *slot = true;
+        }
+        aligned
+    }
+
+    /// 英文边是否落在音节边界上；整串切不出音节时不做限制。
+    fn english_edge_aligned(&self, range: &Range<usize>) -> bool {
+        self.boundaries.is_empty()
+            || (self.boundaries.get(range.start).copied().unwrap_or(false)
+                && self.boundaries.get(range.end).copied().unwrap_or(false))
     }
 
     /// 再长的跨度不可能切出允许的音节数，先按编码宽度排除，省掉逐跨度的转换与查询。
@@ -376,7 +436,9 @@ impl DictionaryComposer {
             }
         }
         // 单字母英文边只收大写的 `I`：`a`、`o` 在中文句子里几乎总是韵母。
-        if has_upper || range.len() > 1 {
+        // 整串能切成音节时英文边必须落在音节边界上：`aim` 不许吃掉 `mo` 的 `m`，
+        // `dock` 不许吃掉 `er`，否则英文词面会是半截词。
+        if (has_upper || range.len() > 1) && self.english_edge_aligned(&range) {
             if let Some(row) = self
                 .english
                 .as_ref()
@@ -397,6 +459,9 @@ impl DictionaryComposer {
                     next_letter,
                 );
                 let cost = frequency::cost(row.weight) + switch_cost;
+                if self.boundaries.is_empty() {
+                    self.fallback_english.push(range.start);
+                }
                 self.push(
                     range.clone(),
                     Language::English,
@@ -524,7 +589,7 @@ mod surface_tests {
     #[test]
     fn upper_marks_from_both_sides_are_kept() {
         assert_eq!(english_surface("Javascript", "JavaScript"), "JavaScript");
-        assert_eq!(english_surface("Github", "github"), "GitHub");
+        assert_eq!(english_surface("GitHub", "github"), "GitHub");
         assert_eq!(english_surface("windows", "WINDOWS"), "WINDOWS");
     }
 

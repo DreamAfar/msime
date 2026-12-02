@@ -738,9 +738,6 @@ impl InputSession {
             .iter()
             .map(|segment| segment.text.as_str())
             .collect();
-        if items.iter().any(|row| row.word == text) {
-            return;
-        }
         // 只有含英文段的混合路径才会因为更便宜而提前：日文边的代价仍是零，
         // 拿它做这个比较会让中文日文混排整体前移，那是另一件事。
         let english_leads = conversion.advantage < crate::multilingual::MIXED_LEAD_ADVANTAGE
@@ -764,16 +761,45 @@ impl InputSession {
             .iter()
             .rposition(|row| row.fixed_position > 0 || row.source == CandidateSource::Contact)
             .map_or(0, |index| index + 1);
-        items.insert(
-            position.max(reserved),
-            WordItem::new(
-                self.engine.request().raw_input.as_str(),
+        let raw_input = self.engine.request().raw_input.as_str();
+        let mut fresh: Vec<WordItem> = Vec::new();
+        // 开头的英文段单独成行：分段点选后这一段是自己选的，候选里直接给出 `AI`、`docker`
+        // 这样的词面，选中只消耗这一段（`pinyin` 是这段原文），不必选整句混合行。
+        // 中文段在左的英文段不行：上屏只能从当前串开头消耗。混合行已经领先时也不加，
+        // 那一行本来就以同一个英文词开头，再加一行只是重复。
+        if let Some(segment) = conversion
+            .segments
+            .first()
+            .filter(|_| !english_leads)
+            .filter(|segment| segment.language == crate::multilingual::Language::English)
+        {
+            let consumed = raw_input.get(segment.input.clone()).unwrap_or_default();
+            if !consumed.is_empty()
+                && !segment.text.is_empty()
+                && !items.iter().any(|row| row.word == segment.text)
+            {
+                fresh.push(WordItem::new(
+                    consumed,
+                    segment.text.as_str(),
+                    0,
+                    CandidateSource::Multilingual,
+                    "",
+                ));
+            }
+        }
+        if !items.iter().any(|row| row.word == text) {
+            fresh.push(WordItem::new(
+                raw_input,
                 text,
                 0,
                 CandidateSource::Multilingual,
                 "",
-            ),
-        );
+            ));
+        }
+        let at = position.max(reserved).min(items.len());
+        for (offset, row) in fresh.into_iter().enumerate() {
+            items.insert(at + offset, row);
+        }
     }
 
     /// 判断粗俗词是不是打全了拼写时对照的输入：光标前缀解码时是光标前那段，否则是整段组字。
