@@ -161,6 +161,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let characterSetShortcut = UIButton()
   private let fullwidthShortcut = UIButton()
   private let punctuationShortcut = UIButton()
+  /// 「编码显示」：切内嵌 / 编码栏。iOS 独有，是否排在工具栏上由本机开关 `TouchToolbarLocalPreference.preedit` 决定。
+  private let preeditShortcut = UIButton()
   private var clipboardPanel: KeyboardClipboardView?
   private let cloudClipboardAutoReceive = KeyboardCloudClipboardAutoReceive()
   private var clipboardHistoryPreferencesReady = false
@@ -492,9 +494,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var inputContext = KeyboardInputContext()
   private(set) var inputScheme: ChineseInputScheme = .editionFallback {
     didSet {
-      if (letterGrid(for: oldValue) == nil) != (letterGrid(for: inputScheme) == nil) {
-        applyReadingRowPlacement()
-      }
+      // 换了方案可能把读音从候选行左边挪到上面（14/18 键、编码栏模式），顶栏高度和约束跟着变。
+      if separateReadingRow(for: oldValue) != separateReadingRow { applyReadingRowPlacement() }
     }
   }
   /// 当前控制器实际应用的布局；App Group 可被设置页随时改写，不能拿镜像判断旧键面。
@@ -910,6 +911,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var preeditFontScale: CGFloat = 1
   /// 「候选栏大小」（`candidate_scale_percent`）：顶栏、候选行、读音行和释义行的高度倍数（#10137）。
   private var candidateBarScale: CGFloat = 1
+  /// 上次应用「编码显示」时的模式。这一项在 App Group 里，设置页随时可改；键盘下一次出现（而且没有组字）时才重排读音行。
+  private var appliedPreeditDisplay: PreeditDisplayPreference.Mode?
   /// 每个候选词块的最小高度约束，常量是 `candidateChipMinimumSize.height` 乘以 `candidateBarScale`，「候选栏大小」变化时在 `applyCandidateGlossLayout` 里一起更新。
   private var candidateChipHeightConstraints: [NSLayoutConstraint] = []
   private var candidateFontFamilies: [String] = []
@@ -922,8 +925,33 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var inlineReadingConstraints: [NSLayoutConstraint] = []
   /// 读音并入候选行而此刻没有读音时，把那一段收成零宽，候选从行首开始。
   private var inlineReadingCollapse: NSLayoutConstraint?
-  /// 读音是否在候选行上面单独一行：14 键和 18 键是，它们的拼音选择条排在读音右边。按方案而不是按中英文状态判断，切到英文时顶栏高度不变，按键不跳。
-  private var separateReadingRow: Bool { usesLetterGrid }
+  /// 读音是否在候选行上面单独一行：14 键和 18 键是，它们的拼音选择条排在读音右边；「编码显示」选编码栏模式时，编码只是拼写的方案（拼音、双拼、九键、粤拼、五笔、日语假名、笔画）也改成单独一行。两者都按方案判断，切到英文时顶栏高度不变、按键不跳。
+  private var separateReadingRow: Bool { separateReadingRow(for: inputScheme) }
+
+  /// 按给定方案算同一个判定。换方案时用它比较换之前的样子，只有读音的位置真的变了才重排。
+  private func separateReadingRow(for scheme: ChineseInputScheme) -> Bool {
+    letterGrid(for: scheme) != nil || showsPreeditInReadingRow(for: scheme)
+  }
+
+  /// 编码显示选的是编码栏模式，而且这个方案的编码只是等待转换的拼写（26 键的拼音、双拼、九键、粤拼、五笔、日语假名、笔画字形）。
+  /// 就地组字的方案（韩语、注音、越南语、藏文）写进输入框的就是正文，不看这一项。
+  private var showsPreeditInReadingRow: Bool { showsPreeditInReadingRow(for: inputScheme) }
+
+  private func showsPreeditInReadingRow(for scheme: ChineseInputScheme) -> Bool {
+    // 用已应用的那份模式，不是偏好里的最新值：组字中从工具栏切「编码显示」时，布局和绘制要一起等这次组字结束，
+    // 不能一个先按新值画、另一个还按旧约束摆。
+    (appliedPreeditDisplay ?? PreeditDisplayPreference.mode) == .bar
+      && letterGrid(for: scheme) == nil && !scheme.composesInPlace
+      // 手写没有键盘拼写，候选行上面那一行永远是空的：不让它占高。
+      && scheme != .handwriting
+  }
+
+  /// 内嵌模式下编码已经写在输入框里，候选栏左边不再重复画同一串。中文方案本来只留已选的那半段（`style` 是 `.empty`），
+  /// 日语假名和笔画字形原来会两处各画一次，这里一并收掉。就地组字的方案仍留着那一段：它们的读音不写输入框。
+  private var preeditDuplicatesField: Bool {
+    !separateReadingRow && hasComposition && !typesLetterGrid && !inputScheme.composesInPlace
+  }
+
   /// 根视图在键盘外框（`keyboardFrameGuide`）里的内边距（`KeyboardFormFactor.padding`）：上、前、后、下。
   private var keyboardPaddingConstraints: [NSLayoutConstraint] = []
   /// 键盘外框：整块键盘（工具栏或候选行、按键区和盖在按键上的面板）在键盘视图里占的地方。键盘调整收窄、平移或抬高时它离开视图的边，空出来的地方露出铺满视图的皮肤背景，点在那里不落到任何键上。
@@ -1077,6 +1105,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     // TEST ONLY —— 中英整句混输验收包的临时默认值：没打开过 App 的机器在这里补一次，必须在 `session` 建起来读文档之前。
     MixedInputTestDefaults.seedIfNeeded()
+    // TEST ONLY —— 编码显示与两个新滑动动作的验收默认值，正式 PR 前连同 `KeyboardFeatureTestDefaults.swift` 一起删掉。
+    KeyboardFeatureTestDefaults.seedIfNeeded()
     // 先准备会话的选项（`sessionMemory` 随之读数），再读数做别的：与 `sessionMemory` 之差是 `loadView` 的开销，与下面 `keyboard_built` 之差是建键盘界面的开销。
     _ = sessionMemory
     let loadedMemory = DiagnosticLog.MemorySample.current()
@@ -1226,6 +1256,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       viewDidDisappear(false)
       return
     }
+    // 设置页改「编码显示」时键盘一般已经收起；控制器留着的话，这里在空闲时补上那次重排。
+    synchronizePreeditDisplayPreference()
     startIdleMaintenance()
   }
 
@@ -1277,6 +1309,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     readGesturePreferences()
     applyOneHanded()
     updateKeyboardLayoutIfNeeded()
+    synchronizePreeditDisplayPreference()
     // 宿主退到后台后可能保留旧的 `UIInputView` 外框。即使目标高度没有变化，也要让 UIKit 在回前台时重新协商一次。
     keyboardInputContainerView?.refreshPreferredHeight()
     // 隐私模式和输入框都可能在两次出现之间变了，日志开不开要重新判断。
@@ -1344,6 +1377,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
       // The local-mode menu follows the modes the settings app leaves on.
       self.updatePreeditButton()
+      self.synchronizePreeditDisplayPreference()
     }
     candidateGlossEpoch &+= 1
     candidateGlossRequestedGeneration = nil
@@ -3239,6 +3273,37 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     updateCandidateCanvasMetrics()
   }
 
+  /// 「编码显示」在 App Group 里，设置页随时可改；下一次出现时按新值重排读音行。组字中不动布局，等这次组字结束、键盘再次出现。
+  /// 不是 private：设置页改完这个值之后的布局断言直接驱动它，不必再走一遍 `viewWillAppear`。
+  func synchronizePreeditDisplayPreference() {
+    let mode = PreeditDisplayPreference.mode
+    // 顶栏是照这个值建的，第一次出现只记下来，不必再排一遍。
+    guard let applied = appliedPreeditDisplay else {
+      appliedPreeditDisplay = mode
+      return
+    }
+    guard applied != mode, inlineReadingCollapse != nil, !hasComposition else { return }
+    appliedPreeditDisplay = mode
+    applyReadingRowPlacement()
+  }
+
+  /// 工具栏按钮、功能菜单图块和上下滑动作共用的「编码显示」开关：内嵌 ↔ 编码栏。
+  private func togglePreeditDisplay() {
+    setPreeditDisplay(PreeditDisplayPreference.mode == .bar ? .inline : .bar)
+  }
+
+  /// 与设置 → 候选 里的「编码显示」是同一个值。组字中只写偏好，读音行等这次组字结束、维护定时器再来排
+  /// （`synchronizePreeditDisplayPreference`），这样布局与绘制不会一新一旧。
+  private func setPreeditDisplay(_ mode: PreeditDisplayPreference.Mode) {
+    guard PreeditDisplayPreference.mode != mode else { return }
+    playInputClick()
+    PreeditDisplayPreference.mode = mode
+    synchronizePreeditDisplayPreference()
+    updateShortcutButtons()
+    UIAccessibility.post(notification: .announcement,
+                         argument: mode == .bar ? "编码栏模式" : "内嵌模式")
+  }
+
   /// 14 键的拼音选择条：读音右边、横向滚动的一行按钮，内容与九键左列相同（完整音节，再是下一键上能作声母的大写字母）。它只占读音行，不盖住下面的候选行，三端放在同一个位置。
   /// 返回把选择条左右两端接到读音行上的两条约束，由调用方随读音单独成行时才启用。
   private func installReadingSpellingStrip(in row: UIView) -> [NSLayoutConstraint] {
@@ -3293,7 +3358,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     symbolsShortcut.isHidden = true
     let shortcuts: [UIButton] = [
       moreShortcut, symbolsShortcut, emojiShortcut, phrasesShortcut, clipboardShortcut, skinShortcut, schemeButton,
-      aiShortcut, characterSetShortcut, fullwidthShortcut, punctuationShortcut,
+      aiShortcut, characterSetShortcut, fullwidthShortcut, punctuationShortcut, preeditShortcut,
       replyShortcut, scriptShortcut, dismissShortcut,
     ]
     shortcutSpacer.accessibilityElementsHidden = true
@@ -3391,6 +3456,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       setChinesePunctuation(!chinesePunctuation)
       updateShortcutButtons()
     }, for: .primaryActionTriggered)
+    preeditShortcut.addAction(UIAction { [weak self] _ in self?.togglePreeditDisplay() }, for: .primaryActionTriggered)
     // 单击立即开功能菜单，不为双击判定留延时；双击是内存读数气泡（`handleBrandDoubleTap`）。
     moreShortcut.addAction(UIAction { [weak self] _ in self?.handleBrandTap() }, for: .primaryActionTriggered)
     symbolsShortcut.addAction(UIAction { [weak self] _ in
@@ -3453,6 +3519,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
               label: "中英文标点", id: "punctuationShortcut")
     punctuationShortcut.accessibilityValue = chinesePunctuation ? "中文标点" : "英文标点"
     punctuationShortcut.isEnabled = chinesePunctuationSwitchApplies
+    // 编码显示两档也画成字符：内嵌画「嵌」，编码栏画「栏」，与 简/繁、全/半 同一套开关样式。
+    let showsPreeditBar = PreeditDisplayPreference.mode == .bar
+    configure(preeditShortcut, title: showsPreeditBar ? "栏" : "嵌", symbol: nil,
+              label: "编码显示", id: "preeditShortcut")
+    preeditShortcut.accessibilityValue = showsPreeditBar ? "编码栏模式" : "内嵌模式"
     emojiShortcut.isHidden = !pinned.emoji
     phrasesShortcut.isHidden = !toolbarPhrases
     schemeButton.isHidden = !toolbarScheme
@@ -3462,6 +3533,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     characterSetShortcut.isHidden = !pinned.characterSet
     fullwidthShortcut.isHidden = !pinned.fullwidth
     punctuationShortcut.isHidden = !pinned.punctuation
+    preeditShortcut.isHidden = !TouchToolbarLocalPreference.preedit
     let hasTools = optionalShortcuts.contains { !$0.isHidden }
     if hasTools != toolbarHasTools {
       toolbarHasTools = hasTools
@@ -3537,7 +3609,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// 工具栏上可以在「键盘工具栏」设置里打开或关掉的按钮，即品牌键和收起键之外的全部按钮。
   private var optionalShortcuts: [UIButton] {
     [emojiShortcut, phrasesShortcut, clipboardShortcut, skinShortcut, schemeButton,
-     aiShortcut, characterSetShortcut, fullwidthShortcut, punctuationShortcut, replyShortcut, scriptShortcut]
+     aiShortcut, characterSetShortcut, fullwidthShortcut, punctuationShortcut, preeditShortcut,
+     replyShortcut, scriptShortcut]
   }
 
   /// 空闲时不显示工具栏内容：显示方式为「隐藏」，或者可选按钮一个都没打开，只剩品牌键和收起键，与 Android 的 `toolbarRowHidden` 一致。iOS 保留顶栏高度，组字时候选行在同一位置出现。26 键「长空格」把 符 挪到工具栏后，这一行总要显示（`toolbarRowKept`），同一块键盘切到英文 26 键时也显示品牌和收起，与 Android、鸿蒙相同；显示方式为「隐藏」时 符 也跟着不画（`updateShortcutButtons`），这一行只剩品牌和收起。
@@ -3588,6 +3661,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         guard let self else { return }
         setChinesePunctuation(!chinesePunctuation)
         updateShortcutButtons()
+      },
+      // 图块「编码栏」选中表示编码画在候选行上面单独一行；关掉是内嵌（写进输入框）。与设置 → 候选、工具栏按钮、上下滑动作是同一个值。
+      KeyboardTool(id: "preeditDisplay", title: "编码栏", accessibilityLabel: "编码显示，内嵌或编码栏",
+                   face: .glyph("编"), isToggle: true, selected: PreeditDisplayPreference.mode == .bar,
+                   caption: PreeditDisplayPreference.mode == .bar ? "编码栏" : "内嵌") { [weak self] in
+        self?.togglePreeditDisplay()
       },
       KeyboardTool(id: "fuzzyPinyin", title: "模糊音", face: .glyph("≈"), isToggle: true,
                    selected: FuzzyPinyinPreference.settings(in: session.sharedPreferences)?.enabled == true,
@@ -4862,6 +4941,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       toggleReplyKeyboard()
     case .voiceInput:
       startVoiceFromSpace(held: false)
+    // 编码显示的内嵌 / 编码栏切换，与工具栏按钮、功能菜单图块、设置 → 候选 是同一个值。
+    case .preeditDisplay:
+      togglePreeditDisplay()
+    case .previousScheme:
+      switchToPreviousInputScheme()
     }
   }
 
@@ -7227,6 +7311,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     let snapshot = applyInputScheme()
     InputSchemePreference.scheme = scheme
+    // 上下滑动作「上一个输入方式」靠这一条：每次切换成功都把被换掉的方案记下来，
+    // 于是连着用两次就在两个方案之间来回切。
+    InputSchemePreference.previousScheme = previous
     if persistShared && !savedCantoneseShuangpin {
       _ = session.setTouchKeyboardScheme(scheme, enabledSchemes: InputSchemePreference.enabledSchemes)
     }
@@ -7238,6 +7325,21 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // The Korean scheme reserves a line for the 훈음, so the strip height follows the scheme.
     applyCandidateGlossLayout()
     synchronizeReplyKeyboard()
+  }
+
+  /// 上下滑动作「上一个输入方式」：切回最近一次用过的另一个方案。
+  ///
+  /// 记在 `InputSchemePreference.previousScheme` 里，切换成功时由 `selectInputScheme` 写；键盘扩展重启后仍然有效。
+  /// 那个方案已经被用户关掉时什么也不切，给一条提示——不能静默换到别的方案上，用户滑一下是想见到原来那个。
+  /// 「输入方式」指中文方案，所以英文模式下先回中文，否则切了方案屏幕上还是英文。
+  private func switchToPreviousInputScheme() {
+    guard let previous = InputSchemePreference.previousScheme, previous != inputScheme,
+          InputSchemePreference.offeredSchemes.contains(previous) else {
+      showDiagnostic("没有可切换的上一个输入方式")
+      return
+    }
+    if !isChineseMode { toggleInputMode() }
+    selectInputScheme(previous)
   }
 
   /// 工具栏「回复」按钮：面板开着就收起回到原键盘，没开就打开。
@@ -7866,6 +7968,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   func showCandidatePanel() {
     closeKeyboardService()
+    // 反过来也一样：编辑条开着时展开网格，编辑条得让位，否则它压在网格第一行上。
+    closeSpellingEditor()
     closeKeyboardPicker()
     playInputClick()
     do {
@@ -8152,11 +8256,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let title = isInLocalMode && visiblePreedit == localModeTrigger
       ? (modeName ?? visiblePreedit)
       : (idle ? (isChineseMode ? "水杉输入法" : "英文输入") : visiblePreedit)
-    // 拼写写进输入框（`showInlineComposition`）时，候选栏不再重复画它；没有可见读音就不保留空白编辑入口，避免连续按键误触。只改画出来的标题：`visiblePreedit` 仍表示正在组字，拼写还没有候选时候选栏照样显示，VoiceOver 仍读出完整标题。日语读音和就地组字的方案不是拼写，照常画。全拼 14 键不写输入框，读音仍单独一行画在候选上面。
+    // 拼写写进输入框（`showInlineComposition`）时，候选栏不再重复画它；没有可见读音就不保留空白编辑入口，避免连续按键误触。只改画出来的标题：`visiblePreedit` 仍表示正在组字，拼写还没有候选时候选栏照样显示，VoiceOver 仍读出完整标题。日语假名、笔画字形也写进了输入框，同样不重复画；就地组字的方案（韩语等）那一段是给人看的读音，照常画。全拼 14 键不写输入框，读音仍单独一行画在候选上面。
     let style: CandidatePreeditStyle = separateReadingRow ? .pinyin : .empty
     // A caret moved into the spelling is drawn even under 「不显示」: the next key acts at that caret, and a hidden one leaves no way to tell where.
     let drawnTitle = idle || title != visiblePreedit || !inputScheme.hasSpellingCaret
-      ? title
+      ? (preeditDuplicatesField && !inputScheme.hasSpellingCaret ? visiblePhrasePrefix : title)
       : visibleCaretSpelling.map { visiblePhrasePrefix + $0 } ?? style.title(
         composition: visiblePreedit, phrasePrefix: visiblePhrasePrefix,
         localModeName: isInLocalMode ? modeName : nil)
@@ -8203,7 +8307,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func openSpellingEditor() {
     guard hasComposition, !visiblePreedit.isEmpty, editableSpelling != nil else { return }
     playInputClick()
+    // 编辑条和候选网格各占键盘里的一段：网格装在键区，顶边绑候选栏底边，编辑条也插在候选栏和键区之间，同时开着时编辑条压在网格第一行上，两行字叠在一起。两者不共存，开编辑条先把网格收起。
+    if candidatePanel != nil { closeKeyboardPicker() }
     spellingEditorOpen = true
+    updateSpellingEditor()
+  }
+
+  /// 关上编辑条，不移动引擎光标：展开候选网格时用，用户接着在网格里选词。
+  private func closeSpellingEditor() {
+    guard spellingEditorOpen else { return }
+    spellingEditorOpen = false
     updateSpellingEditor()
   }
 
@@ -10013,8 +10126,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let fullPinyinGrid = snapshot.gridComposing && typesLetterGrid && (inputScheme == .fourteenKey || inputScheme == .eighteenKey)
     editorSpelling = (shownPreedit, snapshot.gridComposing, fullPinyinGrid ? letterGrid : nil)
     let japaneseReading = inputScheme.isJapanese && !snapshot.reading.isEmpty ? snapshot.reading : nil
-    // 全拼 14 键的组字是组码字母（`buguo`），写进输入框对用户没有意义，与 Android 一样不在输入框里标记，只显示在读音行上。英文模式和本地输入模式画 26 键，组字照常标记。九键的 `preedit` 是数字串（`64426`），写进输入框的是和读音行同一个 `shownPreedit`，即 Engine 给的拼音读音（`ni'hao`）。
-    showInlineComposition(hasComposition && !typesLetterGrid
+    // 全拼 14 键的组字是组码字母（`buguo`），写进输入框对用户没有意义，与 Android 一样不在输入框里标记，只显示在读音行上。编码栏模式同理：编码已经画在候选行上面那一行，输入框里再标一次就上下各一串。英文模式和本地输入模式画 26 键，组字照常标记。九键的 `preedit` 是数字串（`64426`），写进输入框的是和读音行同一个 `shownPreedit`，即 Engine 给的拼音读音（`ni'hao`）。
+    showInlineComposition(hasComposition && !typesLetterGrid && !showsPreeditInReadingRow
       ? InlineCompositionPolicy.markedText(
         inPlace: isChineseMode && inputScheme.composesInPlace, style: .pinyin,
         drawsKeysAsGlyphs: isChineseMode && inputScheme.drawsKeysAsGlyphs, phrasePrefix: snapshot.phrasePrefix, preedit: shownPreedit,

@@ -52,6 +52,9 @@ struct MetasequoiaImeApp: App {
     _hasSeenOnboarding = AppStorage(wrappedValue: false, OnboardingState.hasSeenKey)
     // TEST ONLY —— 中英整句混输验收包的临时默认值（小鹤双拼 + 连续多语言输入），正式 PR 前连同 `MixedInputTestDefaults.swift` 一起删掉。
     MixedInputTestDefaults.seedIfNeeded()
+    // TEST ONLY —— 编码显示、两个新滑动动作的验收默认值，正式 PR 前连同 `KeyboardFeatureTestDefaults.swift` 一起删掉。
+    // 放在混输之后：它要把「上一个输入方式」预置成混输那一步刚选中的方案之外的一个。
+    KeyboardFeatureTestDefaults.seedIfNeeded()
     Self.applyChrome()
   }
 

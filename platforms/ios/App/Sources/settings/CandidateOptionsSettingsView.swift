@@ -36,6 +36,8 @@ struct CandidateOptionsSettingsView: View {
   @State private var fontFamilies: [String] = []
   @State private var shuangpinRaw = true
   @State private var shuangpinSeparated = false
+  @AppStorage(PreeditDisplayPreference.key, store: PreeditDisplayPreference.defaults)
+  private var preeditDisplayRaw = PreeditDisplayPreference.fallbackMode.rawValue
   @State private var saveFailed = false
   @State private var cloudRecipient = "Google input-tools（inputtools.google.com）"
   /// A docked iPad keyboard has room for larger candidates than a phone strip; the keyboard applies the same limits when it draws.
@@ -44,6 +46,11 @@ struct CandidateOptionsSettingsView: View {
   private var panelStyle: Binding<CandidatePanelStylePreference.Style> {
     Binding(get: { CandidatePanelStylePreference.Style(rawValue: panelStyleRaw) ?? CandidatePanelStylePreference.fallbackStyle },
             set: { panelStyleRaw = $0.rawValue })
+  }
+
+  private var preeditDisplay: Binding<PreeditDisplayPreference.Mode> {
+    Binding(get: { PreeditDisplayPreference.Mode(rawValue: preeditDisplayRaw) ?? PreeditDisplayPreference.fallbackMode },
+            set: { preeditDisplayRaw = $0.rawValue })
   }
 
   var body: some View {
@@ -114,6 +121,12 @@ struct CandidateOptionsSettingsView: View {
         }
 
         DesignGroup(title: "预编辑") {
+          // 编码画在哪里：内嵌是写进输入框的标记文本，编码栏是候选行上面单独一行。
+          DesignSelectRow(title: "编码显示",
+                          info: "内嵌模式：编码写进输入框，候选从行首开始。编码栏模式：编码在候选行上方单独一行，与全拼 14 键、18 键相同",
+                          options: PreeditDisplayPreference.options.map { DesignOption(title: $0.title, value: $0.mode) },
+                          selection: preeditDisplay, identifier: "preeditDisplay")
+          DesignDivider()
           DesignToggleRow(title: "双拼显示原始按键", info: "关闭后显示按键对应的完整拼音或粤拼",
                           isOn: storedTop("shuangpin_preedit_uses_raw", $shuangpinRaw))
             .accessibilityIdentifier("shuangpinPreeditUsesRaw")
