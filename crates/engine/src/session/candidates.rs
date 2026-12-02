@@ -699,10 +699,12 @@ impl InputSession {
         MixedJapaneseRow { item, lead }
     }
 
-    /// 只在全串普通全拼里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 只在全串普通全拼或双拼组字里查询连续多语言；其它编码和局部选择不能借用全串路径。
+    /// 双拼按当前方案逐跨度解析中文段，英文词面按用户实际按键的大小写定价。
     fn query_multilingual(&mut self) -> Option<crate::multilingual::Conversion> {
+        let scheme = self.scheme();
         if !self.mixed_candidates_enabled
-            || self.scheme() != SchemeType::Quanpin
+            || !matches!(scheme, SchemeType::Quanpin | SchemeType::Shuangpin)
             || self.local_mode != LocalInputMode::None
             || self.dedicated_english
             || self.prefix_active
@@ -712,9 +714,18 @@ impl InputSession {
         {
             return None;
         }
-        self.multilingual
-            .as_mut()?
-            .convert(&self.engine.request().raw_input)
+        let shuangpin = matches!(scheme, SchemeType::Shuangpin).then(|| self.shuangpin_profile());
+        let request = self.engine.request();
+        let input = request.raw_input.clone();
+        let cases = request.raw_input_with_cases.clone();
+        let multilingual = self.multilingual.as_mut()?;
+        // 中文段重排复用 26 键全拼的键盘句子模型与上文语境。
+        multilingual.set_chinese_rerank(
+            &request.sentence_association,
+            &request.sentence_scorer,
+            &request.rescoring_context,
+        );
+        multilingual.convert_with_cases(&input, &cases, shuangpin)
     }
 
     /// 完整中文解释在前，混合路径作为备选；已有同文行保留自己的来源。
@@ -730,7 +741,14 @@ impl InputSession {
         if items.iter().any(|row| row.word == text) {
             return;
         }
-        let position = if conversion.chinese_complete {
+        // 只有含英文段的混合路径才会因为更便宜而提前：日文边的代价仍是零，
+        // 拿它做这个比较会让中文日文混排整体前移，那是另一件事。
+        let english_leads = conversion.advantage < crate::multilingual::MIXED_LEAD_ADVANTAGE
+            && conversion
+                .segments
+                .iter()
+                .any(|segment| segment.language == crate::multilingual::Language::English);
+        let position = if conversion.chinese_complete && !english_leads {
             items
                 .iter()
                 .position(|row| {

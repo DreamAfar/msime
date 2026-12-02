@@ -50,6 +50,8 @@ struct MetasequoiaImeApp: App {
     #endif
     OnboardingState.migrateLegacyValue()
     _hasSeenOnboarding = AppStorage(wrappedValue: false, OnboardingState.hasSeenKey)
+    // TEST ONLY —— 中英整句混输验收包的临时默认值（小鹤双拼 + 连续多语言输入），正式 PR 前连同 `MixedInputTestDefaults.swift` 一起删掉。
+    MixedInputTestDefaults.seedIfNeeded()
     Self.applyChrome()
   }
 

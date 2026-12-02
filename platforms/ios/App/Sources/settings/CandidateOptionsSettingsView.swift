@@ -127,7 +127,7 @@ struct CandidateOptionsSettingsView: View {
 
         if MSIMEAppEdition.offers("quanpin") {
           DesignGroup(title: "连续多语言输入", info: "至少选择两种可用语言。日文使用已有词典，未安装或准备中时暂不参与。") {
-            DesignToggleRow(title: "连续多语言输入（实验）", info: "开启候选混输后，在全拼 26 键中连续输入所选语言的编码；完整中文优先，混合结果作为备选",
+            DesignToggleRow(title: "连续多语言输入（实验）", info: "开启候选混输后，在全拼 26 键和双拼中连续输入所选语言的编码；完整中文优先，混合结果作为备选",
                             isOn: stored("multilingual_input", "enabled", $multilingualEnabled))
               .accessibilityIdentifier("multilingualInputEnabled")
             ForEach([("chinese", "中文"), ("english", "英文"), ("japanese", "日文")], id: \.0) { language, title in
