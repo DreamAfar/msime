@@ -3275,7 +3275,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     NSLayoutConstraint.activate(separate ? separateReadingConstraints : inlineReadingConstraints)
     topRowHeightConstraint?.constant = shownTopRowHeight
     applyKeyboardMetrics()
-    updatePreferredKeyboardHeight()
+    // 键盘调整遮罩打开时窗口高度冻结在打开时的值（见 `changeKeyboardAdjust`）：编码显示的读音行可以从内嵌换成编码栏、顶栏高度因此变一行，但键盘窗口高度要等「确认」再一起应用，否则宿主按新 insets 重排、把正在预览的高度顶掉。
+    if adjustOverlay == nil { updatePreferredKeyboardHeight() }
     updatePreeditButton()
     updateCandidateCanvasMetrics()
   }
