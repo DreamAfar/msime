@@ -3275,8 +3275,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     NSLayoutConstraint.activate(separate ? separateReadingConstraints : inlineReadingConstraints)
     topRowHeightConstraint?.constant = shownTopRowHeight
     applyKeyboardMetrics()
-    // 键盘调整遮罩打开时窗口高度冻结在打开时的值（见 `changeKeyboardAdjust`）：编码显示的读音行可以从内嵌换成编码栏、顶栏高度因此变一行，但键盘窗口高度要等「确认」再一起应用，否则宿主按新 insets 重排、把正在预览的高度顶掉。
-    if adjustOverlay == nil { updatePreferredKeyboardHeight() }
+    updatePreferredKeyboardHeight()
     updatePreeditButton()
     updateCandidateCanvasMetrics()
   }
@@ -11734,6 +11733,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   /// 键盘视图的高度：键盘本身（默认高度加用户的高度调整），再加键盘调整的底部抬高。抬高为 0 时与原来一样。
   private func updatePreferredKeyboardHeight() {
+    // 键盘调整遮罩打开期间窗口高度冻结在打开时的值：拖动、以及打开之后才到的共享文档重读（`viewWillAppear` 里发出的那次）
+    // 都会把 `sharedKeyboardHeightAdjustment` 换成新值，照算就会把正在预览的高度顶掉。底边抬高和高度由 `closeKeyboardAdjust`
+    // 先收掉遮罩再一次性应用，所以这里只要遮罩还在就直接返回，不必让每个调用点各判一次。
+    guard adjustOverlay == nil else { return }
     let adjustedHeight = preferredKeyboardHeight + sharedKeyboardHeightAdjustment + keyboardFrame.bottomLift
     if keyboardHeightConstraint?.constant != adjustedHeight { keyboardHeightConstraint?.constant = adjustedHeight }
     keyboardInputContainerView?.updatePreferredHeight(adjustedHeight)

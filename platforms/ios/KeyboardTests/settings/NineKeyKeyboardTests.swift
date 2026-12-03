@@ -3028,10 +3028,11 @@ final class NineKeyKeyboardTests: XCTestCase {
     controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: KeyboardViewController.defaultKeyboardHeight)
     controller.view.layoutIfNeeded()
     let toolbar = try XCTUnwrap(descendants(controller.view).first { $0.accessibilityIdentifier == "keyboardShortcutBar" } as? UIStackView)
-    // 工具栏包含一个用于把按钮推到右侧的 spacer；14 个按钮（含 26 键「长空格」时才显示的符号入口）长按都打开工具栏设置。
-    XCTAssertEqual(toolbar.arrangedSubviews.count, 15)
+    // 工具栏包含一个用于把按钮推到右侧的 spacer；15 个按钮（含 26 键「长空格」时才显示的符号入口，以及「编码显示」）长按都打开工具栏设置。
+    // 排进栈里的按钮即使隐藏也占一格（`preeditShortcut` 缺省不排但仍在这个栈里），所以数的是栈里的项，不是此刻可见的项。
+    XCTAssertEqual(toolbar.arrangedSubviews.count, 16)
     let buttons = toolbar.arrangedSubviews.compactMap { $0 as? UIButton }
-    XCTAssertEqual(buttons.count, 14)
+    XCTAssertEqual(buttons.count, 15)
     for item in buttons {
       let id = item.accessibilityIdentifier ?? "\(item)"
       let hold = try XCTUnwrap(item.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }

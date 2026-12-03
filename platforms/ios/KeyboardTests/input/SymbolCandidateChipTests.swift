@@ -20,6 +20,13 @@ final class SymbolCandidateChipTests: XCTestCase {
 
   private func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
 
+  /// 候选条上此刻可见的词块。候选不是按完键的那一拍就有的：皮肤配色在后台解析完才交给候选条，
+  /// 连按几个数字时也会分几帧来，所以取词块前要等，只 `layoutIfNeeded()` 一次不够。
+  private func visibleChips(in controller: KeyboardViewController) -> [KeyboardKeyButton] {
+    descendants(controller.view).compactMap { $0 as? KeyboardKeyButton }
+      .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("candidate-") && !$0.isHidden }
+  }
+
   private func button(_ identifier: String, in controller: KeyboardViewController) throws -> UIButton {
     try XCTUnwrap(descendants(controller.view).first { $0.accessibilityIdentifier == identifier } as? UIButton,
                   "No button with accessibility identifier \(identifier).")
@@ -107,9 +114,19 @@ final class SymbolCandidateChipTests: XCTestCase {
     RunLoop.main.run(until: Date().addingTimeInterval(0.6))
     for digit in "54326464" { try button("nineKey\(digit)", in: controller).sendActions(for: .primaryActionTriggered) }
     controller.view.layoutIfNeeded()
-    let chips = descendants(controller.view).compactMap { $0 as? KeyboardKeyButton }
-      .filter { ($0.accessibilityIdentifier ?? "").hasPrefix("candidate-") && !$0.isHidden }
-    let stack = try XCTUnwrap(ancestor(UIStackView.self, of: chips.first))
+    // 等到词块真的画上再量宽度：这条用例量的是词块宽度，候选还在路上时断言会先挂在「拿不到行栈」上，
+    // 报出来的却不是问题本身。2 秒够皮肤解析和候选帧走完，超时才说明这次真的没有候选。
+    var chips = visibleChips(in: controller)
+    let deadline = Date().addingTimeInterval(2)
+    while chips.isEmpty && Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      chips = visibleChips(in: controller)
+    }
+    let preedit = descendants(controller.view).first { $0.accessibilityIdentifier == "preeditButton" }?
+      .accessibilityLabel ?? ""
+    let first = try XCTUnwrap(chips.first,
+                              "九键打 54326464 后候选条上没有词块（读音「\(preedit)」）；等待 2 秒仍为空")
+    let stack = try XCTUnwrap(ancestor(UIStackView.self, of: first))
     XCTAssertEqual(stack.spacing, 10, accuracy: 0.5, "皮肤版式确实生效：间距是 0.15em 加 6")
     func width(_ text: String) throws -> CGFloat {
       try XCTUnwrap(chips.first { $0.accessibilityLabel?.hasSuffix("：\(text)") == true }, "候选条上没有 \(text)").bounds.width
