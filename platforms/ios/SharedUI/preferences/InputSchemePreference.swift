@@ -5,9 +5,8 @@ enum ChineseInputScheme: String, CaseIterable {
   // 新方案按 client-core 的 `TouchKeyboardScheme::ALL` 只往后追加，九键双拼排在全拼 14 键后，启用列表也按这个顺序写回文档。
   case quanpin, nineKey, shuangpin, ziranma, microsoft, shoudao, wubi, japaneseNineKey, japanese, korean, handwriting, cantonese, zhuyin, vietnamese, tibetan, stroke, fourteenKey, nineKeyShuangpin, eighteenKey, cantoneseShuangpin, smartAbc, sogou, jiajia, ziguang, guobiao
 
-  /// 全新安装默认不打开、要用户自己启用的方案。全拼 14 键、18 键也不默认打开，与 client-core 的 `DEFAULT_ENABLED` 一致。
-  /// TEST ONLY —— 九键双拼临时移出 opt-in，让验收包默认启用（面板直接可见），正式提 PR 前加回 `.nineKeyShuangpin`。
-  static let optInSchemes: [ChineseInputScheme] = [.cantonese, .zhuyin, .vietnamese, .tibetan, .stroke, .fourteenKey, .eighteenKey, .cantoneseShuangpin, .smartAbc, .sogou, .jiajia, .ziguang, .guobiao]
+  /// 全新安装默认不打开、要用户自己启用的方案。全拼 14 键、18 键和九键双拼也不默认打开，与 client-core 的 `DEFAULT_ENABLED` 一致。
+  static let optInSchemes: [ChineseInputScheme] = [.cantonese, .zhuyin, .vietnamese, .tibetan, .stroke, .fourteenKey, .nineKeyShuangpin, .eighteenKey, .cantoneseShuangpin, .smartAbc, .sogou, .jiajia, .ziguang, .guobiao]
 
   /// 两种普通话九宫格共用候选列与布局，组码规则分别由引擎的网格决定。
   var isMandarinNineKey: Bool { self == .nineKey || self == .nineKeyShuangpin }
@@ -426,10 +425,10 @@ enum InputSchemePreference {
         let initial = ChineseInputScheme.allCases.filter {
           (optInEnabled || !ChineseInputScheme.optInSchemes.contains($0)) && $0.isOfferedByEdition
         }
-        return initial
+        return initial.isEmpty ? [.editionFallback] : initial
       }
       let enabled = ChineseInputScheme.allCases.filter { stored.contains($0.rawValue) && $0.isOfferedByEdition }
-      return enabled
+      return enabled.isEmpty ? [.editionFallback] : enabled
     }
     set {
       let ordered = ChineseInputScheme.allCases.filter { newValue.contains($0) && $0.isOfferedByEdition }

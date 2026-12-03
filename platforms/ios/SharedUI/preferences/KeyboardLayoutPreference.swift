@@ -1012,12 +1012,10 @@ enum BottomKeySwipePreference {
 
   /// 出厂默认：空格上滑上屏候选译文、回车上滑插入换行，其余键、其余方向都是「无」。
   /// 回车上滑默认换行是为了聊天输入框（回车被宿主当发送）里也有稳定的换行出口；用户可另行改绑。
-  /// TEST ONLY —— 中/英键上滑默认「上一个输入方式」，正式提 PR 前把这一条删掉，恢复「无」。
   static func defaultBinding(key: BottomKeySwipeKey,
                              direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
     if key == .space && direction == .up { return LetterSwipeBinding(action: .commitTranslation) }
     if key == .enter && direction == .up { return LetterSwipeBinding(action: .newline) }
-    if key == .language && direction == .up { return LetterSwipeBinding(action: .previousScheme) }
     return .none
   }
 

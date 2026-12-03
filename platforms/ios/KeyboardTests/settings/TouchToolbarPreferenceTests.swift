@@ -54,7 +54,7 @@ final class TouchToolbarPreferenceTests: XCTestCase {
     XCTAssertTrue(TouchToolbarLocalPreference.phrases)
     XCTAssertTrue(TouchToolbarLocalPreference.scheme)
     XCTAssertFalse(TouchToolbarLocalPreference.hidden)
-    XCTAssertTrue(TouchToolbarLocalPreference.preedit, "TEST ONLY：验收包把「编码显示」按钮默认排进工具栏，正式 PR 前改回 false")
+    XCTAssertFalse(TouchToolbarLocalPreference.preedit, "「编码显示」按钮默认不排进工具栏：九键的等宽网格放不下")
     TouchToolbarLocalPreference.hidden = true
     TouchToolbarLocalPreference.scheme = false
     XCTAssertEqual(defaults.object(forKey: "keyboard.toolbar.hidden") as? Bool, true)
