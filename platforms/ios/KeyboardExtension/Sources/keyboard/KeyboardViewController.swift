@@ -1105,8 +1105,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
     // TEST ONLY —— 中英整句混输验收包的临时默认值：没打开过 App 的机器在这里补一次，必须在 `session` 建起来读文档之前。
     MixedInputTestDefaults.seedIfNeeded()
-    // TEST ONLY —— 编码显示与两个新滑动动作的验收默认值，正式 PR 前连同 `KeyboardFeatureTestDefaults.swift` 一起删掉。
-    KeyboardFeatureTestDefaults.seedIfNeeded()
+    // TEST ONLY —— 编码显示、滑动动作、九键双拼等验收默认值已直接写进出厂默认（不再用 KeyboardFeatureTestDefaults seed）。
     // 先准备会话的选项（`sessionMemory` 随之读数），再读数做别的：与 `sessionMemory` 之差是 `loadView` 的开销，与下面 `keyboard_built` 之差是建键盘界面的开销。
     _ = sessionMemory
     let loadedMemory = DiagnosticLog.MemorySample.current()
@@ -7353,7 +7352,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// 那个方案已经被用户关掉时什么也不切，给一条提示——不能静默换到别的方案上，用户滑一下是想见到原来那个。
   /// 「输入方式」指中文方案，所以英文模式下先回中文，否则切了方案屏幕上还是英文。
   private func switchToPreviousInputScheme() {
-    guard let previous = InputSchemePreference.previousScheme, previous != inputScheme,
+    // TEST ONLY —— 验收包开箱即用：没切过方案（previousScheme 为 nil）时，回退到启用列表里第一个不是当前方案的方案，
+    // 装上包第一次上滑就能在两个方案之间切。正式提 PR 前删掉这个回退，恢复只用 previousScheme。
+    let fallback = InputSchemePreference.enabledSchemes.first(where: { $0 != inputScheme })
+    let previous = InputSchemePreference.previousScheme ?? fallback
+    guard let previous, previous != inputScheme,
           InputSchemePreference.offeredSchemes.contains(previous) else {
       showDiagnostic("没有可切换的上一个输入方式")
       return

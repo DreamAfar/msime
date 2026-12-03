@@ -121,10 +121,10 @@ final class PreeditDisplayModeTests: XCTestCase {
     XCTAssertGreaterThan(bar, inline, "下一次出现后顶栏为编码栏高一行")
   }
 
-  /// 文档里存了认不出的值（或者从来没写过）时按内嵌模式读，老用户升级后行为不变。
-  func testUnknownStoredValueFallsBackToInlineMode() {
+  /// 文档里存了认不出的值（或者从来没写过）时按编码栏模式读（TEST ONLY：验收包把缺省值临时落到编码栏，正式 PR 前改回内嵌）。
+  func testUnknownStoredValueFallsBackToBarMode() {
     PreeditDisplayPreference.defaults.set("readingRow", forKey: PreeditDisplayPreference.key)
     addTeardownBlock { PreeditDisplayPreference.defaults.removeObject(forKey: PreeditDisplayPreference.key) }
-    XCTAssertEqual(PreeditDisplayPreference.mode, .inline)
+    XCTAssertEqual(PreeditDisplayPreference.mode, .bar)
   }
 }

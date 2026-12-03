@@ -5,8 +5,9 @@ enum ChineseInputScheme: String, CaseIterable {
   // 新方案按 client-core 的 `TouchKeyboardScheme::ALL` 只往后追加，九键双拼排在全拼 14 键后，启用列表也按这个顺序写回文档。
   case quanpin, nineKey, shuangpin, ziranma, microsoft, shoudao, wubi, japaneseNineKey, japanese, korean, handwriting, cantonese, zhuyin, vietnamese, tibetan, stroke, fourteenKey, nineKeyShuangpin, eighteenKey, cantoneseShuangpin, smartAbc, sogou, jiajia, ziguang, guobiao
 
-  /// 全新安装默认不打开、要用户自己启用的方案。全拼 14 键、18 键和九键双拼也不默认打开，与 client-core 的 `DEFAULT_ENABLED` 一致。
-  static let optInSchemes: [ChineseInputScheme] = [.cantonese, .zhuyin, .vietnamese, .tibetan, .stroke, .fourteenKey, .nineKeyShuangpin, .eighteenKey, .cantoneseShuangpin, .smartAbc, .sogou, .jiajia, .ziguang, .guobiao]
+  /// 全新安装默认不打开、要用户自己启用的方案。全拼 14 键、18 键也不默认打开，与 client-core 的 `DEFAULT_ENABLED` 一致。
+  /// TEST ONLY —— 九键双拼临时移出 opt-in，让验收包默认启用（面板直接可见），正式提 PR 前加回 `.nineKeyShuangpin`。
+  static let optInSchemes: [ChineseInputScheme] = [.cantonese, .zhuyin, .vietnamese, .tibetan, .stroke, .fourteenKey, .eighteenKey, .cantoneseShuangpin, .smartAbc, .sogou, .jiajia, .ziguang, .guobiao]
 
   /// 两种普通话九宫格共用候选列与布局，组码规则分别由引擎的网格决定。
   var isMandarinNineKey: Bool { self == .nineKey || self == .nineKeyShuangpin }
@@ -425,10 +426,10 @@ enum InputSchemePreference {
         let initial = ChineseInputScheme.allCases.filter {
           (optInEnabled || !ChineseInputScheme.optInSchemes.contains($0)) && $0.isOfferedByEdition
         }
-        return withTestingSchemes(initial)
+        return initial
       }
       let enabled = ChineseInputScheme.allCases.filter { stored.contains($0.rawValue) && $0.isOfferedByEdition }
-      return withTestingSchemes(enabled)
+      return enabled
     }
     set {
       let ordered = ChineseInputScheme.allCases.filter { newValue.contains($0) && $0.isOfferedByEdition }
@@ -436,16 +437,6 @@ enum InputSchemePreference {
       defaults.set(enabled.map(\.rawValue), forKey: enabledSchemesKey)
       scheme = scheme
     }
-  }
-
-  /// 出测试包时把 `NineKeyShuangpinTestDefaults.alwaysEnabled` 并进启用列表，让键盘的「输入方式」面板能直接切过去。
-  /// 这个常量是空的（正式代码）时原样返回；顺序仍按 `allCases`，本版本不提供的入口照样过滤掉。
-  private static func withTestingSchemes(_ schemes: [ChineseInputScheme]) -> [ChineseInputScheme] {
-    let extra = NineKeyShuangpinTestDefaults.alwaysEnabled
-    let merged = extra.isEmpty
-      ? schemes
-      : ChineseInputScheme.allCases.filter { (schemes.contains($0) || extra.contains($0)) && $0.isOfferedByEdition }
-    return merged.isEmpty ? [.editionFallback] : merged
   }
 
   /// 键盘扩展只列出当前能运行的方案：缺粤拼、注音、笔画词库或五笔码表时先隐藏，启用列表保留，资源包装好后再出现。没有 Engine 的主 App 无法判断随包资源，仍保留全部启用方案，设置页不会因暂时缺资源改写用户选择。

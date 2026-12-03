@@ -551,7 +551,10 @@ final class LetterCornerHintTests: XCTestCase {
     XCTAssertEqual(BottomKeySwipePreference.binding(key: .enter, direction: .up).action, .newline,
                    "回车上滑默认换行，给聊天输入框一个不被宿主当发送的出口")
     XCTAssertEqual(BottomKeySwipePreference.binding(key: .enter, direction: .down).action, .none)
-    for key in [BottomKeySwipeKey.language, .symbols, .emoji, .punctuation, .period] {
+    // TEST ONLY：中/英键上滑默认「上一个输入方式」，正式 PR 前把它并回下面的「无」循环里。
+    XCTAssertEqual(BottomKeySwipePreference.binding(key: .language, direction: .up).action, .previousScheme)
+    XCTAssertEqual(BottomKeySwipePreference.binding(key: .language, direction: .down).action, .none)
+    for key in [BottomKeySwipeKey.symbols, .emoji, .punctuation, .period] {
       XCTAssertEqual(BottomKeySwipePreference.binding(key: key, direction: .up).action, .none, key.rawValue)
       XCTAssertEqual(BottomKeySwipePreference.binding(key: key, direction: .down).action, .none, key.rawValue)
     }

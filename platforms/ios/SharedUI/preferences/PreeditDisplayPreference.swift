@@ -20,7 +20,8 @@ enum PreeditDisplayPreference {
   static let options: [(mode: Mode, title: String)] = [(.inline, "内嵌模式"), (.bar, "编码栏模式")]
 
   /// 没有任何存值时用的模式：内嵌，与引入这一项之前的 iOS 行为相同。
-  static let fallbackMode: Mode = .inline
+  /// TEST ONLY —— 验收包先落在编码栏模式，正式提 PR 前改回 .inline。
+  static let fallbackMode: Mode = .bar
 
   static var defaults: UserDefaults {
     InputSchemePreference.appGroupDefaults

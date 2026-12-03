@@ -93,7 +93,7 @@ enum TouchToolbarLocalPreference {
   }
 
   static var preedit: Bool {
-    get { defaults.object(forKey: preeditKey) as? Bool ?? false }
+    get { defaults.object(forKey: preeditKey) as? Bool ?? true }
     set { defaults.set(newValue, forKey: preeditKey) }
   }
 }
