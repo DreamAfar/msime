@@ -483,7 +483,8 @@ final class MorePanelFoldTests: XCTestCase {
     XCTAssertFalse(descendants(controller.view).contains { $0.accessibilityIdentifier == "keyboardMorePicker" })
     XCTAssertEqual(overlay.frame, controller.view.bounds, "the overlay covers the whole keyboard view")
     XCTAssertTrue(overlay.accessibilityViewIsModal)
-    XCTAssertEqual(overlay.keyboardFrame, controller.view.bounds, "an unadjusted keyboard fills its view")
+    XCTAssertEqual(overlay.keyboardFrame.maxY, controller.view.bounds.maxY, accuracy: 0.5, "键区贴着窗口底部")
+    XCTAssertGreaterThan(overlay.keyboardFrame.minY, 0, "调整期间窗口比键区高一截，键区上方那段留给遮罩")
     let space = try button("spaceKey", in: controller)
     XCTAssertEqual(space.superview?.alpha, 1, "the keyboard stays drawn under the overlay as the preview")
     let center = space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY), to: controller.view)
@@ -503,16 +504,22 @@ final class MorePanelFoldTests: XCTestCase {
     XCTAssertEqual(accessibilityOrder(overlay), ["keyboardAdjustTop", "keyboardAdjustLeft", "keyboardAdjustReset", "keyboardAdjustMove",
                                                  "keyboardAdjustConfirm", "keyboardAdjustRight", "keyboardAdjustBottom"])
 
-    // 读屏的增大对应 5% 的步长；只预览，不保存。窗口高度在拖动期间冻结在打开时的值（每帧改窗口高度会触发宿主按新 insets 重排、上下跳），遮罩的上沿括号跟着预览高度走。
+    // 读屏的增大对应 5% 的步长；只预览，不保存。窗口在打开时先往上撑出一段余量，键区在这段余量里升降，
+    // 拖到顶住才再撑一截，所以 5% 这一小步窗口不动、键区自己长高，遮罩的上沿括号跟着键区走。
     let keyBlock = KeyboardViewController.keyBlockHeight(
       keyHeight: KeyboardHeightPercent.portraitKeyHeight(tablet: false), rows: 4, rowSpacing: CGFloat(KeyboardLayoutPreference.rowSpacing))
     let top = try view("keyboardAdjustTop", in: overlay)
+    let afterOpen = heightConstraint.constant
+    XCTAssertGreaterThan(afterOpen, start, "调整开始时窗口先往上撑出一段余量")
     XCTAssertEqual(top.accessibilityValue, "100%")
+    XCTAssertEqual((try view("keyboardAdjustReadout", in: overlay) as? UILabel)?.text, "高度 100% · 抬高 0 点")
     top.accessibilityIncrement()
     let preview = KeyboardViewController.heightAdjustment(percent: 105, keyBlock: keyBlock)
-    XCTAssertEqual(heightConstraint.constant, start, accuracy: 0.5, "the window height stays frozen while dragging")
-    XCTAssertEqual(overlay.keyboardFrame.minY, -preview, accuracy: 0.5, "the top bracket previews the added height")
+    XCTAssertEqual(heightConstraint.constant, afterOpen, accuracy: 0.5, "一小步拖动还在余量里，窗口不动")
+    XCTAssertEqual(overlay.keyboardFrame.height, start + preview, accuracy: 0.5, "键区真的跟着长高了预览这么多")
+    XCTAssertEqual(overlay.keyboardFrame.maxY, controller.view.bounds.maxY, accuracy: 0.5, "键区仍然贴着窗口底部")
     XCTAssertEqual(top.accessibilityValue, "105%")
+    XCTAssertEqual((try view("keyboardAdjustReadout", in: overlay) as? UILabel)?.text, "高度 105% · 抬高 0 点")
     XCTAssertEqual(KeyboardLayoutPreference.heightAdjustment, 0, "nothing is saved before 确认")
 
     try control("keyboardAdjustConfirm", in: overlay).sendActions(for: .primaryActionTriggered)
@@ -523,21 +530,23 @@ final class MorePanelFoldTests: XCTestCase {
     XCTAssertEqual(heightConstraint.constant, start + preview, accuracy: 0.5)
   }
 
-  /// 下沿柄抬高整块键盘，高度反向变化，所以键盘视图的高度（上沿）不变；抬起来的地方不是键盘。拖动期间键区冻结在打开时的位置、只有遮罩下沿括号跟着预览抬高，收起键盘按确认保存后才真正抬起来；抬高只存本机。
+  /// 下沿柄抬高整块键盘，高度反向变化，所以键盘视图的高度（上沿）不变；抬起来的地方不是键盘。拖动期间键区就跟着抬起来、下方露出的是遮罩，收起键盘按确认保存后才真正落定；抬高只存本机。
   func testBottomHandleLiftsTheKeyboardWithTheTopEdgeFixedAndSavesWhenTheKeyboardGoesAway() throws {
     let controller = makeController(width: 390)
     let heightConstraint = try XCTUnwrap(controller.view.constraints.first { $0.identifier == "keyboardHeight" })
-    let start = heightConstraint.constant
     let overlay = try openAdjust(in: controller)
+    let afterOpen = heightConstraint.constant
     let bottom = try view("keyboardAdjustBottom", in: overlay)
     bottom.accessibilityIncrement()
-    XCTAssertEqual(heightConstraint.constant, start, accuracy: 0.5, "the top edge stays put")
+    XCTAssertEqual(heightConstraint.constant, afterOpen, accuracy: 0.5, "the top edge stays put")
     try layoutAtRequestedHeight(controller)
     let height = controller.view.bounds.height
-    XCTAssertEqual(try keyArea(controller).frame.maxY, height - KeyboardFormFactor.phone.padding.bottom, accuracy: 0.5,
-                   "the key area stays put while dragging; the lift is applied on 确认")
-    XCTAssertEqual(overlay.keyboardFrame.maxY, height - 4, accuracy: 0.5, "the bottom bracket previews the lift")
+    XCTAssertEqual(try keyArea(controller).frame.maxY, height - 4 - KeyboardFormFactor.phone.padding.bottom, accuracy: 0.5,
+                   "抬高在拖动时就作用在键区上")
+    XCTAssertEqual(overlay.keyboardFrame.maxY, height - 4, accuracy: 0.5, "外框跟着抬高走")
     XCTAssertEqual(bottom.accessibilityValue, "抬高 4 点")
+    XCTAssertTrue((try view("keyboardAdjustReadout", in: overlay) as? UILabel)?.text?.hasSuffix("抬高 4 点") ?? false,
+                  "读数跟着抬高走")
     XCTAssertEqual(KeyboardLayoutPreference.placement, .standard, "nothing is saved yet")
 
     controller.viewWillDisappear(false)

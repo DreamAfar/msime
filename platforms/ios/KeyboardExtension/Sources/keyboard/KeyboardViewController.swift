@@ -27,6 +27,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var keyboardInputContainerView: KeyboardInputContainerView?
 
   private var keyboardHeightConstraint: NSLayoutConstraint?
+  /// 键区自己的高度约束。键盘调整期间窗口会临时撑高，键区靠它钉住高度、贴底不动，多出来的那段留给遮罩。
+  private var keyAreaHeightConstraint: NSLayoutConstraint?
   /// Seeded from the stored setting because updatePreferredKeyboardHeight() runs long before the
   /// first shared-preferences sync; starting at zero discarded the user's height on every load.
   private var sharedKeyboardHeightAdjustment =
@@ -198,9 +200,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var adjustSession: KeyboardAdjustSession?
   /// 打开键盘调整时所在输入框的 `documentIdentifier`。`textDidChange` 拿它判断换了输入框，不依赖之前打过字（`asynchronousInputDocument` 只在异步投递字母时才记下）。
   private var adjustDocument: UUID?
-  /// 打开键盘调整那一刻的高度调整量与底部抬高（点）。调整期间键盘窗口高度冻结在打开时的值、键区不跟着每帧变（否则宿主按新 insets 反复重排、上下跳，与 Android #10025 同源）；遮罩的柄和括号按「预览外框」跟手，用这两个基线推出上沿、下沿的示意位置。
-  private var adjustOpenHeightAdjustment: Int = 0
-  private var adjustOpenLift: Int = 0
+  /// 键盘调整期间临时撑高的那部分窗口（点）：`adjustWindowBase` 是打开时的窗口高度，`adjustWindowPad` 是在它之上额外撑出来的量。
+  ///
+  /// 拖动时键区贴着窗口底部升降，窗口本身只在「键区顶到余量」时才往上撑一截（见 `growAdjustWindowIfNeeded`），直到高度上限。
+  /// 这样每帧改的只是键区，窗口高度在调整期间最多变两三次，宿主不会跟着逐帧重排——这是 #10025 的结论，
+  /// Android 那边靠「铺满透明全高窗口」达到同样的效果，iOS 的输入视图高度就是宿主 insets 的来源，只能用分段撑高来近似。
+  private var adjustWindowBase: CGFloat = 0
+  private var adjustWindowPad: CGFloat = 0
   /// 整块键盘的底部抬高、宽度和水平位置（`KeyboardPlacement`），本机设置，键盘出现时从 App Group 读；遮罩打开期间是预览值。
   private var keyboardPlacement = KeyboardLayoutPreference.placement
   /// 隐私模式，在键盘出现时和点它的磁贴时读取，按键时不读 App Group。
@@ -1740,13 +1746,24 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     ]
     NSLayoutConstraint.activate(keyboardFrameConstraints)
     // 这些常量是设备形态的内边距，由 `applyKeyboardMetrics` 设置。
+    // 顶边这条降到 998：键盘调整期间窗口会临时往上撑高，键区高度由下面那条约束钉住、贴底不动，
+    // 多出来的那段留在键区上方给遮罩（见 `updatePreferredKeyboardHeight`）；平时两者算出来相等，谁赢都一样。
+    let topPadding = root.topAnchor.constraint(equalTo: keyboardFrameGuide.topAnchor)
+    topPadding.priority = .init(998)
     keyboardPaddingConstraints = [
-      root.topAnchor.constraint(equalTo: keyboardFrameGuide.topAnchor),
+      topPadding,
       root.leadingAnchor.constraint(equalTo: keyboardFrameGuide.leadingAnchor),
       root.trailingAnchor.constraint(equalTo: keyboardFrameGuide.trailingAnchor),
       root.bottomAnchor.constraint(equalTo: keyboardFrameGuide.bottomAnchor),
     ]
     NSLayoutConstraint.activate(keyboardPaddingConstraints)
+    // 键区自己的高度：平时等于视图高度减去上下内边距，调整期间窗口撑高它也照旧，键区因此只在窗口里升降、不被拉长。
+    let keyArea = root.heightAnchor.constraint(equalToConstant: 0)
+    keyArea.priority = .init(999)
+    keyArea.isActive = true
+    keyAreaHeightConstraint = keyArea
+    // 先按当前高度设一次，免得建好到第一次 `updatePreferredKeyboardHeight()` 之间布局到 0 高度。
+    applyKeyAreaHeight()
 
     let candidateStrip = makeCandidateStrip()
     root.addArrangedSubview(candidateStrip)
@@ -11731,15 +11748,43 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       || zhuyinRowViews.first?.isHidden == false
   }
 
-  /// 键盘视图的高度：键盘本身（默认高度加用户的高度调整），再加键盘调整的底部抬高。抬高为 0 时与原来一样。
+  /// 键盘视图的高度。平时是键盘本身（默认高度加用户的高度调整）再加底部抬高；调整期间是「打开时的窗口高度 + 已撑出去的余量」，
+  /// 键区由 `keyAreaHeightConstraint` 单独钉住、贴着窗口底部升降。
   private func updatePreferredKeyboardHeight() {
-    // 键盘调整遮罩打开期间窗口高度冻结在打开时的值：拖动、以及打开之后才到的共享文档重读（`viewWillAppear` 里发出的那次）
-    // 都会把 `sharedKeyboardHeightAdjustment` 换成新值，照算就会把正在预览的高度顶掉。底边抬高和高度由 `closeKeyboardAdjust`
-    // 先收掉遮罩再一次性应用，所以这里只要遮罩还在就直接返回，不必让每个调用点各判一次。
-    guard adjustOverlay == nil else { return }
-    let adjustedHeight = preferredKeyboardHeight + sharedKeyboardHeightAdjustment + keyboardFrame.bottomLift
-    if keyboardHeightConstraint?.constant != adjustedHeight { keyboardHeightConstraint?.constant = adjustedHeight }
-    keyboardInputContainerView?.updatePreferredHeight(adjustedHeight)
+    // 键区高度始终跟预览值走：调整期间往上拖一格，键区就真的高一格、贴着窗口底部往上长。
+    // 窗口高度则在调整期间由基准加余量决定，不跟键区逐帧变，否则宿主按新 insets 反复重排、整块上下跳（#10025）。
+    applyKeyAreaHeight()
+    let keyArea = preferredKeyboardHeight + previewHeightAdjustment
+    let windowHeight = adjustOverlay == nil
+      ? keyArea + keyboardFrame.bottomLift
+      : adjustWindowBase + adjustWindowPad
+    if keyboardHeightConstraint?.constant != windowHeight { keyboardHeightConstraint?.constant = windowHeight }
+    keyboardInputContainerView?.updatePreferredHeight(windowHeight)
+  }
+
+  /// 键区自己的高度：默认高度加预览的高度调整，再减去上下内边距。键盘调整期间窗口会往上撑高，
+  /// 键区靠这条约束钉住高度、贴着窗口底部，多出来的那段留在上方给遮罩。
+  private func applyKeyAreaHeight() {
+    let padding = formFactor.padding
+    let height = preferredKeyboardHeight + previewHeightAdjustment - padding.top - padding.bottom
+    if keyAreaHeightConstraint?.constant != height { keyAreaHeightConstraint?.constant = height }
+  }
+
+  /// 预览用的高度调整量：调整期间以会话为准。打开之后才到的共享文档重读（`viewWillAppear` 里发出的那次）会把
+  /// `sharedKeyboardHeightAdjustment` 换成文档里的值，照它算就会把正在预览的高度顶掉。
+  private var previewHeightAdjustment: CGFloat {
+    adjustSession.map { CGFloat($0.state.heightAdjustment) } ?? sharedKeyboardHeightAdjustment
+  }
+
+  /// 调整期间窗口至少要装得下「键区 + 当前抬高」，再留一截余量给手指；不够就往上撑一段（`adjustWindowLead`），
+  /// 直到高度上限。这就是「拖到顶时再撑高一些」：每撑一次宿主重排一次，整个调整过程最多两三次，不会逐帧跳。
+  private func growAdjustWindowIfNeeded() {
+    guard adjustSession != nil else { return }
+    let lift = keyboardFrame.bottomLift
+    let wanted = preferredKeyboardHeight + previewHeightAdjustment + lift - adjustWindowBase + Self.adjustWindowLead
+    guard wanted > adjustWindowPad else { return }
+    let ceiling = preferredKeyboardHeight + KeyboardHeightPercent.adjustmentRange.upperBound + lift - adjustWindowBase
+    adjustWindowPad = max(0, min(wanted, ceiling))
   }
 
   /// 此刻键盘调整的哪些项生效（`KeyboardAdjustCapabilities`）：iPhone 横屏和 iPad 上的手机形态不抬高、不收窄；单手模式和分离式键盘不收窄。
@@ -11762,14 +11807,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 把键盘外框放到 `keyboardFrame` 的位置：左右离视图边各空出多少、底边抬高多少。值没变时不碰约束，所以在 `viewDidLayoutSubviews` 里每次调用也不会引起多余的布局。
-  /// `appliesLift` 为假时只放横向（左右边），底边抬高不动：键盘调整拖动期间窗口高度冻结在打开时的值，底边抬高和高度一起留到「确认」才应用，否则内容上移而窗口没跟着长高，键区顶部会空出一截。
-  private func applyKeyboardPlacement(appliesLift: Bool = true) {
+  private func applyKeyboardPlacement() {
     guard keyboardFrameConstraints.count == 4 else { return }
     let frame = keyboardFrame
     let trailing = -max(0, view.bounds.width - frame.leading - frame.width)
     if keyboardFrameConstraints[1].constant != frame.leading { keyboardFrameConstraints[1].constant = frame.leading }
     if keyboardFrameConstraints[2].constant != trailing { keyboardFrameConstraints[2].constant = trailing }
-    if appliesLift, keyboardFrameConstraints[3].constant != -frame.bottomLift {
+    if keyboardFrameConstraints[3].constant != -frame.bottomLift {
       keyboardFrameConstraints[3].constant = -frame.bottomLift
     }
   }
@@ -11782,6 +11826,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     keyboardPaddingConstraints[1].constant = padding.leading
     keyboardPaddingConstraints[2].constant = -padding.trailing
     keyboardPaddingConstraints[3].constant = -padding.bottom
+    // 内边距变了，钉死的键区高度要跟着改，不然键区会比视图高（或矮）一个内边距。
+    applyKeyAreaHeight()
     // 编辑条开着时紧贴在候选栏下面，顶栏下的间距移到编辑条和按键之间，按键的位置不变。
     root.setCustomSpacing(spellingEditorShown ? 0 : formFactor.topRowGap, after: topRow)
     if let editor = spellingEditorBar { root.setCustomSpacing(formFactor.topRowGap, after: editor) }
@@ -11953,6 +11999,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     KeyboardHeightPercent.percent(adjustment: adjustment, keyBlock: keyBlock)
   }
 
+  /// 键盘调整期间窗口比「键区 + 抬高」多留的余量（点）。拖到快顶住时再往上撑这么多，直到高度上限。
+  private static let adjustWindowLead: CGFloat = 24
+
   /// 把按键区百分比换回以整点存储的调整值，限制在 `KeyboardHeightPercent.adjustmentRange`（-12…80）内。
   static func heightAdjustment(percent: Int, keyBlock: CGFloat) -> CGFloat {
     KeyboardHeightPercent.adjustment(percent: percent, keyBlock: keyBlock)
@@ -11987,11 +12036,15 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     overlay.onConfirm = { [weak self] in self?.closeKeyboardAdjust() }
     adjustOverlay = overlay
     adjustDocument = KeyboardHostContext.documentIdentifier(for: textDocumentProxy)
-    adjustOpenHeightAdjustment = Int(sharedKeyboardHeightAdjustment.rounded())
-    adjustOpenLift = keyboardPlacement.bottomLift
     adjustSession = KeyboardAdjustSession(
-      state: KeyboardAdjustState(heightAdjustment: adjustOpenHeightAdjustment, placement: keyboardPlacement),
+      state: KeyboardAdjustState(heightAdjustment: Int(sharedKeyboardHeightAdjustment.rounded()), placement: keyboardPlacement),
       capabilities: adjustCapabilities, containerWidth: view.bounds.width, keyBlock: currentKeyBlockHeight)
+    // 打开时窗口先往上撑一截：拖动期间键区在这段余量里升降，顶到余量才再撑（`growAdjustWindowIfNeeded`）。
+    adjustWindowBase = preferredKeyboardHeight + previewHeightAdjustment + keyboardFrame.bottomLift
+    adjustWindowPad = 0
+    growAdjustWindowIfNeeded()
+    updatePreferredKeyboardHeight()
+    view.layoutIfNeeded()
     updateKeyboardAdjustOverlay()
     UIAccessibility.post(notification: .screenChanged, argument: overlay)
   }
@@ -12005,14 +12058,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 改预览并当场画出来：横向的宽度和位置实时放到键盘上；高度和底边抬高只更新遮罩的柄、括号和读数，窗口高度冻结在打开时的值——每帧改窗口高度会触发宿主按新 insets 重排，整块键盘上下跳（与 Android #10025 同源），所以这两项留到「确认」才应用。
+  /// 改预览并当场画出来：横向的宽度和位置实时放到键盘上；高度和底边抬高也即时生效——键区贴着窗口底部升降，
+  /// 窗口本身只在键区顶到余量时往上撑一截（`growAdjustWindowIfNeeded`），所以拖动全程宿主最多重排两三次，不会逐帧跳。
   private func changeKeyboardAdjust(_ change: (inout KeyboardAdjustSession) -> Void) {
     guard var session = adjustSession else { return }
     change(&session)
     adjustSession = session
     sharedKeyboardHeightAdjustment = CGFloat(session.state.heightAdjustment)
     keyboardPlacement = session.state.placement
-    applyKeyboardPlacement(appliesLift: false)
+    applyKeyboardPlacement()
+    growAdjustWindowIfNeeded()
+    updatePreferredKeyboardHeight()
+    view.layoutIfNeeded()
     updateKeyboardAdjustOverlay()
   }
 
@@ -12027,21 +12084,23 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     overlay.keyboardFrame = adjustPreviewFrame(session.state)
     overlay.topGripStrip = toolbarIconInset
     let state = session.state
+    let percent = "\(Self.heightPercent(adjustment: CGFloat(state.heightAdjustment), keyBlock: session.keyBlock))%"
     let lift = "抬高 \(state.placement.bottomLift) 点"
+    // 键区跟着拖动真的在升降，读数把百分比和抬高点数说清楚。
+    overlay.setReadout("高度 \(percent) · \(lift)")
     overlay.setAccessibilityValues(
-      height: "\(Self.heightPercent(adjustment: CGFloat(state.heightAdjustment), keyBlock: session.keyBlock))%",
+      height: percent,
       bottom: lift,
       width: "\(state.placement.widthPercent)%",
       move: session.capabilities.width ? "\(lift)，水平位置 \(state.placement.positionX / 10)%" : lift)
   }
 
-  /// 调整期间遮罩画的「预览外框」：横向用已实时放到键盘上的外框位置，纵向按预览的高度调整量与底部抬高，从打开时的基线推出上沿、下沿的示意位置。窗口高度冻结在打开时的值（见 `changeKeyboardAdjust`），所以纵向只是示意，真正应用在「确认」。
+  /// 调整期间遮罩画的「预览外框」：就是此刻键区在窗口里的真实位置——贴着窗口底部，高度是预览高度，底边按预览的抬高上移。
   private func adjustPreviewFrame(_ state: KeyboardAdjustState) -> CGRect {
-    let actual = keyboardFrameGuide.layoutFrame
-    let openTop = CGFloat(adjustOpenHeightAdjustment + adjustOpenLift)
-    let previewTop = openTop - CGFloat(state.heightAdjustment + state.placement.bottomLift)
-    let previewHeight = preferredKeyboardHeight + CGFloat(state.heightAdjustment)
-    return CGRect(x: actual.minX, y: previewTop, width: actual.width, height: previewHeight)
+    let guide = keyboardFrameGuide.layoutFrame
+    let height = preferredKeyboardHeight + CGFloat(state.heightAdjustment)
+    let lift = CGFloat(state.placement.bottomLift)
+    return CGRect(x: guide.minX, y: view.bounds.height - lift - height, width: guide.width, height: height)
   }
 
   /// 键盘外框上沿到工具栏图标上沿的距离：图标在顶栏里上下居中，跟着顶栏行高等比缩小（`KeyboardToolbarButton.contentScale`）。键盘调整的上沿把手画在这一条里，与 Android 一样在图标之上，收窄时也不压住图标。
@@ -12049,7 +12108,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard let topRow = compositionContainer else { return 0 }
     let row = topRow.convert(topRow.bounds, to: view)
     let icon = KeyboardToolbarButton.iconSide * KeyboardToolbarButton.contentScale(rowHeight: row.height)
-    return max(0, row.minY - keyboardFrameGuide.layoutFrame.minY + (row.height - icon) / 2)
+    // 基准是键区上沿而不是视图上沿：调整期间窗口会往上撑高一截，用视图上沿算出来的值会大出这一整段，把手就画到遮罩外面去了。
+    let keyAreaTop = view.bounds.height - keyboardFrame.bottomLift - preferredKeyboardHeight - previewHeightAdjustment
+    return max(0, row.minY - keyAreaTop + (row.height - icon) / 2)
   }
 
   /// 离开键盘调整：「确认」、收起键盘、换输入框和切到别的应用都走这里，一律把预览的四项存下，没有取消。高度写 App Group 和共享文档（与设置 App 的「键盘高度」同一份），抬高、宽度和水平位置只写本机 App Group。
@@ -12062,7 +12123,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     KeyboardLayoutPreference.placement = keyboardPlacement
     KeyboardLayoutPreference.heightAdjustment = Double(sharedKeyboardHeightAdjustment)
     commitTouchKeyboardGeometry()
-    // 调整期间冻结的纵向在这里一次性应用：底边抬高和窗口高度一起变，宿主只重排这一次。
+    // 调整期间临时撑出去的窗口在这里收回实际高度：抬高、宽度和高度一起落定，宿主只重排这一次。
+    adjustWindowPad = 0
     applyKeyboardPlacement()
     updatePreferredKeyboardHeight()
     UIAccessibility.post(notification: .screenChanged, argument: moreShortcut)
