@@ -763,31 +763,40 @@ impl InputSession {
             .map_or(0, |index| index + 1);
         let raw_input = self.engine.request().raw_input.as_str();
         let mut fresh: Vec<WordItem> = Vec::new();
-        // 开头的英文段单独成行：分段点选后这一段是自己选的，候选里直接给出 `AI`、`docker`
+        // 开头的英文段单独成行：分段点选后这一段是自己选的，候选里直接给出 `AI`、`GitHub`
         // 这样的词面，选中只消耗这一段（`pinyin` 是这段原文），不必选整句混合行。
-        // 中文段在左的英文段不行：上屏只能从当前串开头消耗。混合行已经领先时也不加，
-        // 那一行本来就以同一个英文词开头，再加一行只是重复。
-        if let Some(segment) = conversion
+        // 中文段在左的英文段不行：上屏只能从当前串开头消耗。
+        //
+        // 混合行已经领先时（`english_leads`）也留一行，但排在混合行后面：整句仍是首选、空格上屏不变，
+        // 想只上屏这个词的人往下点一格。以前这里不加，`GitHub的流水线又失败了` 的候选里就只有整句，
+        // 看不到 `GitHub`。
+        let mut leading = conversion
             .segments
             .first()
-            .filter(|_| !english_leads)
             .filter(|segment| segment.language == crate::multilingual::Language::English)
-        {
-            let consumed = raw_input.get(segment.input.clone()).unwrap_or_default();
-            if !consumed.is_empty()
-                && !segment.text.is_empty()
-                && !items.iter().any(|row| row.word == segment.text)
-            {
-                fresh.push(WordItem::new(
-                    consumed,
-                    segment.text.as_str(),
-                    0,
-                    CandidateSource::Multilingual,
-                    "",
-                ));
+            .and_then(|segment| {
+                let consumed = raw_input.get(segment.input.clone()).unwrap_or_default();
+                (!consumed.is_empty()
+                    && !segment.text.is_empty()
+                    && !items.iter().any(|row| row.word == segment.text))
+                    .then(|| {
+                        WordItem::new(
+                            consumed,
+                            segment.text.as_str(),
+                            0,
+                            CandidateSource::Multilingual,
+                            "",
+                        )
+                    })
+            });
+        let mixed_index = items.iter().position(|row| row.word == text);
+        let mixed_missing = mixed_index.is_none();
+        if !english_leads {
+            if let Some(row) = leading.take() {
+                fresh.push(row);
             }
         }
-        if !items.iter().any(|row| row.word == text) {
+        if mixed_missing {
             fresh.push(WordItem::new(
                 raw_input,
                 text,
@@ -796,7 +805,18 @@ impl InputSession {
                 "",
             ));
         }
-        let at = position.max(reserved).min(items.len());
+        if english_leads {
+            if let Some(row) = leading {
+                fresh.push(row);
+            }
+        }
+        let mut at = position.max(reserved).min(items.len());
+        // 混合行本来就在列表里时，英文行要紧跟在它后面，不能插到列表最前面顶掉首选。
+        if english_leads {
+            if let Some(index) = mixed_index {
+                at = index + 1;
+            }
+        }
         for (offset, row) in fresh.into_iter().enumerate() {
             items.insert(at + offset, row);
         }

@@ -124,6 +124,51 @@ fn session_multilingual_keeps_a_complete_chinese_candidate_before_the_mixed_alte
 }
 
 #[test]
+fn session_multilingual_keeps_a_whole_english_word_that_crosses_a_syllable_boundary() {
+    let fixture = cold_fixture();
+    Connection::open(fixture.paths.dictionary(assets::ENGLISH_DICTIONARY))
+        .unwrap()
+        .execute_batch("INSERT INTO english_words VALUES('aim','aim',100000);")
+        .unwrap();
+    let mut session = input_session(&fixture, ALL);
+    // `aimo` 的音节切分是 `ai|mo`，`aim` 的结尾落在 `mo` 中间。旧规则要求英文边两端都在
+    // 音节边界上，英文只能到 `ai`，而词典里没有 `ai`，整词 `aim` 一次也出不来。
+    type_input(&mut session, "aimo");
+    let conversion = session
+        .snapshot()
+        .multilingual_conversion
+        .expect("词典里的整词应当能跨音节边界组成混合路径");
+    assert_eq!(text(&conversion), "aim哦");
+    assert_eq!(conversion.segments[0].language, Language::English);
+    assert_eq!(conversion.segments[0].text, "aim");
+}
+
+#[test]
+fn session_multilingual_offers_the_leading_english_segment_after_the_mixed_row() {
+    let fixture = fixture();
+    let mut session = input_session(&fixture, ALL);
+    type_input(&mut session, "hellonihaoohayou");
+    let snapshot = session.snapshot();
+    let mixed = snapshot
+        .candidates
+        .iter()
+        .position(|row| row.word == "hello你好おはよう")
+        .expect("整句混合行应在候选里");
+    let english = snapshot
+        .candidates
+        .iter()
+        .position(|row| row.word == "hello")
+        .expect("开头英文段应单独成行");
+    // 混合行领先时英文段排在它后面：首选仍是整句、空格上屏不变，只想上屏这个词的人往下点一格。
+    assert!(english > mixed, "english={english} mixed={mixed}");
+    assert_eq!(snapshot.candidates[0].word, "hello你好おはよう");
+    // 选中英文段只消耗这一段。
+    let selected = session.select(english);
+    assert_eq!(selected.commit.as_deref(), Some("hello"));
+    assert_eq!(session.snapshot().editing_text, "nihaoohayou");
+}
+
+#[test]
 fn session_multilingual_disabled_and_unselected_providers_do_not_add_the_same_row() {
     let fixture = fixture();
     let mut disabled = input_session(&fixture, &[]);

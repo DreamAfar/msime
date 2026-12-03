@@ -17,6 +17,9 @@ use crate::RuntimePaths;
 const MAX_SPAN_QUERIES: usize = 4096;
 /// 单个提供者词面的字节上限；合并后的同语言片段可包含多个词面。
 const MAX_SURFACE_BYTES: usize = 256;
+/// 判断「英文边是不是最长整词」时往后看多远：英文词最长二十多个字母，
+/// 再往后只可能是中文部分的编码，不必每个跨度都扫到整串末尾。
+const MAX_ENGLISH_WORD_BYTES: usize = 24;
 /// 与现有中文词网格的最长词一致，更长中文片段由多条词条连接。
 const MAX_CHINESE_SYLLABLES: usize = 7;
 
@@ -390,11 +393,38 @@ impl DictionaryComposer {
         aligned
     }
 
-    /// 英文边是否落在音节边界上；整串切不出音节时不做限制。
-    fn english_edge_aligned(&self, range: &Range<usize>) -> bool {
-        self.boundaries.is_empty()
-            || (self.boundaries.get(range.start).copied().unwrap_or(false)
-                && self.boundaries.get(range.end).copied().unwrap_or(false))
+    /// 英文边能不能用。整串切不出音节时不做限制；起止都在音节边界上照旧放行；
+    /// 其余位置只在「这一段正好是英文词典从它开头起能匹配到的最长词」时放行。
+    ///
+    /// 旧规则要求两端都在音节边界上（注释原话「`aim` 不许吃掉 `mo` 的 `m`，`dock` 不许吃掉 `er`」），
+    /// 代价是 `docker容器` 里的英文边只到 `dock`：`er` 是合法拼音，英文在 `er` 前就被截断，
+    /// 整词 `docker` 一次也出不来。放开成上面的条件后，`docker` 这条边保留，`do`、`doc` 这类半截前缀
+    /// 仍然出不来——它们后面还有更长的命中，不是最长的那一个。
+    fn english_edge_accepted(&self, input: &str, range: &Range<usize>) -> bool {
+        if self.boundaries.is_empty() {
+            return true;
+        }
+        let start_aligned = self.boundaries.get(range.start).copied().unwrap_or(false);
+        if start_aligned && self.boundaries.get(range.end).copied().unwrap_or(false) {
+            return true;
+        }
+        start_aligned && self.is_longest_english_prefix(input, range)
+    }
+
+    /// 这条跨度是不是英文词典从它开头起的最长命中。调用方已经确认这一段本身命中，
+    /// 所以只要往后看比它更长的前缀还有没有命中的。
+    fn is_longest_english_prefix(&self, input: &str, range: &Range<usize>) -> bool {
+        let Some(english) = self.english.as_ref() else {
+            return false;
+        };
+        let Some(tail) = input.get(range.start..) else {
+            return false;
+        };
+        let length = range.end - range.start;
+        let limit = tail.len().min(length + MAX_ENGLISH_WORD_BYTES);
+        !(length + 1..=limit)
+            .rev()
+            .any(|end| tail.is_char_boundary(end) && english.query_exact(&tail[..end]).is_some())
     }
 
     /// 再长的跨度不可能切出允许的音节数，先按编码宽度排除，省掉逐跨度的转换与查询。
@@ -436,9 +466,11 @@ impl DictionaryComposer {
             }
         }
         // 单字母英文边只收大写的 `I`：`a`、`o` 在中文句子里几乎总是韵母。
-        // 整串能切成音节时英文边必须落在音节边界上：`aim` 不许吃掉 `mo` 的 `m`，
-        // `dock` 不许吃掉 `er`，否则英文词面会是半截词。
-        if (has_upper || range.len() > 1) && self.english_edge_aligned(&range) {
+        // 整串能切成音节时英文边要落在音节边界上，或者正好是英文词典里的一个整词（`english_edge_accepted`）：
+        // `aim` 不许吃掉 `mo` 的 `m`，但 `docker` 可以吃掉 `er`——`er` 是合法拼音，旧规则会把它截成 `dock`。
+        if (has_upper || range.len() > 1)
+            && self.english_edge_accepted(input, &range)
+        {
             if let Some(row) = self
                 .english
                 .as_ref()
