@@ -60,7 +60,7 @@ final class PreeditDisplayModeTests: XCTestCase {
     try view("candidateStrip", in: controller).bounds.height
   }
 
-  func testInlineModeMarksTheFieldAndStartsTheCandidatesAfterTheReading() throws {
+  func testInlineModeMarksTheFieldAndStartsTheCandidatesFromTheLeadingEdge() throws {
     PreeditDisplayPreference.mode = .inline
     let controller = keyboard(.quanpin)
     try type(["N", "I", "H", "A", "O"], in: controller)
@@ -69,7 +69,7 @@ final class PreeditDisplayModeTests: XCTestCase {
     let preedit = try XCTUnwrap(try view("preeditButton", in: controller) as? UIButton)
     XCTAssertEqual(preedit.configuration?.title ?? "", "", "读音并入候选行时不重复画拼写")
 
-    XCTAssertGreaterThan(try stripGeometry(controller).chipX, 20, "候选接在读音右边")
+    XCTAssertLessThan(try stripGeometry(controller).chipX, 20, "编码已在输入框里，候选从行首开始")
   }
 
   func testBarModePutsTheSpellingOnItsOwnRowAndLeavesTheFieldUnmarked() throws {

@@ -1407,7 +1407,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// iOS ends a keyboard extension that keeps using too much memory, so a warning is worth a line when a report says the keyboard vanished.
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
-    DiagnosticLog.shared.write("memory_warning \(DiagnosticLog.MemorySample.current().fields)")
+    // 警告这一下的读数只取一次：写进日志和交给稍后弹的气泡用同一个数，两处才不会差出几 MiB。
+    let warning = DiagnosticLog.MemorySample.current()
+    DiagnosticLog.shared.write("memory_warning \(warning.fields)")
     // 收到警告后仍占着可选面板、释义结果或引擎候选缓存的键盘扩展很快会被系统结束。能重建的都丢掉，正在进行的组字和会话保留。
     // 面板开着时收掉是对的（展开的候选网格最占内存），但要留个能看见的痕：不然用户看到的只是「点了展开，键区闪一下就回来」，
     // 日志又只在 App Group 里、未签名的包读不到，这个现象就永远说不清是换代、是内存，还是别的。
@@ -1443,6 +1445,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       DiagnosticLog.shared.write("memory_warning_closed_picker")
       showDiagnostic("内存紧张，已收起展开的候选")
       renderCandidateStrip()
+      // 那行提示只说「内存紧张」，看不出到底占到多少；把警告这一刻的读数一起摆出来，用户才有判断依据：
+      // 是常态占用本来就高，还是某次长句组字或展开网格后没退回去。气泡不接触摸，正在打的字不受影响。
+      // 键盘不在屏幕上时不弹：加在看不见的视图上，只会拖到下次出现时还挂着。
+      if view.window != nil {
+        presentMemoryBubble(sample: warning, interactive: false)
+      }
     }
   }
 
@@ -3533,7 +3541,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     characterSetShortcut.isHidden = !pinned.characterSet
     fullwidthShortcut.isHidden = !pinned.fullwidth
     punctuationShortcut.isHidden = !pinned.punctuation
-    preeditShortcut.isHidden = !TouchToolbarLocalPreference.preedit
+    // 九键的工具栏是定宽的等宽网格（每格 40pt），多一个按钮就把收起键压成 14pt；这个按钮只排在 26 键样式的工具栏上。
+    let preeditButtonFits = !(isChineseMode && inputScheme.isMandarinNineKey && !isInLocalMode)
+    preeditShortcut.isHidden = !TouchToolbarLocalPreference.preedit || !preeditButtonFits
     let hasTools = optionalShortcuts.contains { !$0.isHidden }
     if hasTools != toolbarHasTools {
       toolbarHasTools = hasTools
@@ -3581,9 +3591,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 把读数气泡盖在整块键盘上，位置贴着品牌键下方；已经有气泡时先收掉旧的（连点两下以上只留一个）。
-  private func presentMemoryBubble() {
+  ///
+  /// `interactive` 为 false 是内存警告那一份：不接触摸、不播报，和候选栏那行「内存紧张，已收起展开的候选」一起出现并消失。
+  /// 读数由调用方传进来：警告那条路用的是刚收到警告、还没清理时的读数，和同时写进日志的 `memory_warning` 是同一个数。
+  private func presentMemoryBubble(sample: DiagnosticLog.MemorySample = DiagnosticLog.MemorySample.current(),
+                                   interactive: Bool = true) {
     memoryBubble?.dismiss()
-    let bubble = KeyboardMemoryBubble(sample: DiagnosticLog.MemorySample.current())
+    let bubble = KeyboardMemoryBubble(
+      sample: sample,
+      autoDismissAfter: interactive ? KeyboardMemoryBubble.autoDismissDelay : KeyboardMemoryBubble.warningDismissDelay,
+      interactive: interactive)
     bubble.onDismiss = { [weak self, weak bubble] in
       guard let self, let bubble, memoryBubble === bubble else { return }
       memoryBubble = nil
@@ -3597,7 +3614,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     memoryBubble = bubble
     bubble.layoutIfNeeded()
     // 读屏用户听得到同样的三个数：气泡只停 3 秒，等他们自己摸过去就没了。
-    UIAccessibility.post(notification: .announcement, argument: bubble.text)
+    // 警告那一份不播报：用户正连着打字，插一句数字会把按键反馈盖掉，而它本来就是给眼睛看的。
+    if interactive {
+      UIAccessibility.post(notification: .announcement, argument: bubble.text)
+    }
   }
 
   /// 收掉读数气泡：键盘收起时调用（气泡自己到点或被点一下也会走同一条路，并清掉这里的引用）。

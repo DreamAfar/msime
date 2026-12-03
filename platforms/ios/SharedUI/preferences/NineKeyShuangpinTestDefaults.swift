@@ -18,4 +18,12 @@ enum NineKeyShuangpinTestDefaults {
   static var alwaysEnabled: [ChineseInputScheme] {
     Bundle.main.bundleIdentifier == "app.msime.ios.keyboard" ? [.nineKeyShuangpin] : []
   }
+
+  /// 把测试入口并进「输入方式」面板要列的方案。启用列表已经带上它时原样返回；正式版是空的，同样原样返回。
+  /// 面板按 `pickerSchemes` 过滤双拼只留一种，九键双拼不是双拼布局（`shuangpinProfile` 为 nil），不会被滤掉。
+  static func merging(_ schemes: [ChineseInputScheme]) -> [ChineseInputScheme] {
+    let extra = alwaysEnabled
+    guard !extra.isEmpty else { return schemes }
+    return ChineseInputScheme.allCases.filter { schemes.contains($0) || extra.contains($0) }
+  }
 }

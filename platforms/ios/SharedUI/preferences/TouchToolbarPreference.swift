@@ -71,7 +71,8 @@ enum TouchToolbarLocalPreference {
   static let phrasesKey = "keyboard.toolbar.phrases"
   static let schemeKey = "keyboard.toolbar.scheme"
   static let hiddenKey = "keyboard.toolbar.hidden"
-  /// 「编码显示」按钮：切内嵌 / 编码栏。它是 iOS 独有入口（设置 → 候选 里也有同一项），与「常用语」「输入方式」一样默认排进工具栏，不想要可以在「键盘工具栏」里关掉。
+  /// 「编码显示」按钮：切内嵌 / 编码栏。它是 iOS 独有的入口（设置 → 候选 里也有同一项），默认不排进工具栏：
+  /// 九键的工具栏是定宽的等宽网格，多一个按钮就把收起键压到 14pt，26 键工具栏也已经排得很满。
   static let preeditKey = "keyboard.toolbar.preedit"
   static var keys: [String] { [phrasesKey, schemeKey, hiddenKey, preeditKey] }
 
@@ -92,7 +93,7 @@ enum TouchToolbarLocalPreference {
   }
 
   static var preedit: Bool {
-    get { defaults.object(forKey: preeditKey) as? Bool ?? true }
+    get { defaults.object(forKey: preeditKey) as? Bool ?? false }
     set { defaults.set(newValue, forKey: preeditKey) }
   }
 }

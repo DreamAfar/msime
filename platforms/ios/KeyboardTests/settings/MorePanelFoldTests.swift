@@ -56,7 +56,7 @@ final class MorePanelFoldTests: XCTestCase {
   /// 先是设计稿里的各项，再是在别处没有位置的 iOS 工具；振动相关的项只在有 Taptic Engine 的设备上出现。
   private var expectedTitles: [String] {
     let haptics = KeyboardFeedbackPreference.hapticsAvailable
-    var titles: [String] = ["全角", "中文标点", "模糊音", "双拼键位提示", "繁体", "手写", "词库", "键盘调整", "设置", "按键音"]
+    var titles: [String] = ["全角", "中文标点", "编码栏", "模糊音", "双拼键位提示", "繁体", "手写", "词库", "键盘调整", "设置", "按键音"]
     if haptics { titles.append("振动") }
     // 工具栏不放语音按钮，「语音输入」一直在菜单里。
     titles += ["单手模式", "隐私模式", "反馈", "关于", "AI 润色", "高情商回复", "本地输入", "语音输入"]

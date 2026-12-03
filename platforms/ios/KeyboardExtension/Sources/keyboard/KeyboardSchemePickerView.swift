@@ -34,8 +34,10 @@ final class KeyboardSchemePickerView: UIView {
     grid.apply(skin: skin)
 
     // 粤拼、注音或笔画缺少对应词库时不列出：否则点它的格子，Engine 跑的会是另一个方案。双拼只列用户设置的那一种。
+    // TEST ONLY —— `NineKeyShuangpinTestDefaults` 把九键双拼直接列出来，正式版是空操作（见该文件的注释）。
     let schemes = InputSchemePreference.pickerSchemes(
-      InputSchemePreference.offeredSchemes, selected: selected, shuangpinProfile: shuangpinProfile)
+      NineKeyShuangpinTestDefaults.merging(InputSchemePreference.offeredSchemes),
+      selected: selected, shuangpinProfile: shuangpinProfile)
     var tiles: [KeyboardSchemeTileView] = schemes.map { scheme in
       let glyph: String
       let badge: String

@@ -25,7 +25,7 @@ Status: implemented
 
 打字时还要够得着这一项，所以在键盘里补了三个入口，改的都是同一个值：
 
-- **工具栏按钮**：键面画当前档位的字，「嵌」/「栏」，与 简/繁、全/半 同一套样式。是否排在工具栏上由本机开关 `keyboard.toolbar.preedit`（`TouchToolbarLocalPreference.preedit`）决定，缺省排，与「常用语」「输入方式」这两个 iOS 独有按钮一致，不想要可以在 App 的「键盘工具栏 → 按钮 → 内嵌 / 编码栏」里关掉；共享的 `touch_toolbar` 校验器会丢掉不认识的成员，所以这个开关不能进共享文档。
+- **工具栏按钮**：键面画当前档位的字，「嵌」/「栏」，与 简/繁、全/半 同一套样式。是否排在工具栏上由本机开关 `keyboard.toolbar.preedit`（`TouchToolbarLocalPreference.preedit`）决定，**缺省不排**：九键的工具栏是每格 40pt 的定宽网格，多一个按钮就把「收起」压到 14pt 以下，所以默认不占位，要用时在 App 的「键盘工具栏 → 按钮 → 内嵌 / 编码栏」里打开；共享的 `touch_toolbar` 校验器会丢掉不认识的成员，所以这个开关不能进共享文档。
 - **功能菜单图块**：「编码栏」，选中表示编码栏模式，与「繁体」「手写」一样是 `isToggle`。
 - **上下滑动作**：「切换编码显示（内嵌 / 编码栏）」，字母键和底行键都可以配。
 
@@ -46,7 +46,7 @@ Status: implemented
 - 编码栏模式多占一行 14pt（随「候选栏大小」缩放），键盘随之加高，按键位置下移。
 - 日语、笔画在缺省的内嵌模式下少画一次编码，候选区变宽；韩语、注音、越南语、藏文不受影响。
 - 这一项只作用于 iOS 键盘自己绘制，不交给 Engine 会话，不需要重启扩展进程。
-- 打字时不必离开 App：工具栏按钮、功能菜单和上下滑动作都能切；工具栏那个缺省就排着，不想要可以在「键盘工具栏」里关掉。
+- 打字时不必离开 App：工具栏按钮、功能菜单和上下滑动作都能切；工具栏那个缺省不排，要用时在「键盘工具栏」里打开。
 - 组字中切这一项时，读音行要等这次组字结束（最迟两秒的维护定时器）才换过去，按键当场不会跳。
 - 失去的是「同一串编码在两处都能看到」：编码栏模式下输入框里没有下划线的组字文本，宿主不画 marked text 的差异不再影响编码的可见性，但也意味着光标的落点只在编码栏里能看到。
 
@@ -54,7 +54,7 @@ Status: implemented
 
 - `KeyboardTests/input/PreeditDisplayModeTests.swift`：内嵌模式写输入框且候选接在读音右边；编码栏模式不写输入框、读音行有编码、候选从行首开始；编码栏比内嵌高一行（开释义 42 → 56，关释义 42 → 52）；14 键两种模式都保留读音行；设置改完后的那次重排把高度和候选位置一起换过去；存了认不出的值时按内嵌读。
 - `KeyboardTests/input/PreeditDisplayEntryPointsTests.swift`：工具栏按钮在「键盘工具栏」里关掉后不排、打开后出现在工具栏上、点一下在两种模式之间切且键面字跟着变；字母键下滑配成「切换编码显示」后滑一下切一次。
-- `KeyboardTests/settings/TouchToolbarPreferenceTests.swift`：预览把「编码显示」排在中英文标点之后，开关关着不画；本机开关缺省开。
+- `KeyboardTests/settings/TouchToolbarPreferenceTests.swift`：预览把「编码显示」排在中英文标点之后，开关关着不画；本机开关缺省关。
 - `KeyboardTests/settings/KeyLayoutStyleTests.swift`：打开「编码显示」按钮后，设置页预览与真键盘的工具栏逐个按钮对得上。
 - 既有的 `InlineCompositionDefaultTests`、`KoreanDubeolsikTests` 覆盖「内嵌模式不重复画拼写」「韩语音节照旧画在候选行左边」。
 - 本机是 Windows，没有 Swift 工具链；上述用例与界面验收靠 fork CI 的 `iOS Simulator (fork)` 与真机 IPA 确认。
