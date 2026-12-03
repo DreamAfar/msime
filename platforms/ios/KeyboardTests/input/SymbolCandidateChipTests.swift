@@ -110,24 +110,42 @@ final class SymbolCandidateChipTests: XCTestCase {
     controller.loadViewIfNeeded()
     controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: KeyboardViewController.defaultKeyboardHeight)
     controller.viewWillAppear(false)
-    // 皮肤的配色在后台解析完才交给候选条。
-    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-    for digit in "54326464" { try button("nineKey\(digit)", in: controller).sendActions(for: .primaryActionTriggered) }
-    controller.view.layoutIfNeeded()
-    // 等到词块真的画上再量宽度：这条用例量的是词块宽度，候选还在路上时断言会先挂在「拿不到行栈」上，
-    // 报出来的却不是问题本身。2 秒够皮肤解析和候选帧走完，超时才说明这次真的没有候选。
-    var chips = visibleChips(in: controller)
-    let deadline = Date().addingTimeInterval(2)
-    while chips.isEmpty && Date() < deadline {
-      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-      chips = visibleChips(in: controller)
+    // 这条用例在进程里第一个碰九键，而引擎和词库是懒加载的：第一轮按键可能落在加载完成之前，被整轮吞掉，
+    // 读音一直是空的（CI 实测：等完皮肤 0.6 秒再按键仍然空）。所以先打一轮，等不到候选、读音也还是空就再打一轮。
+    func typeDigits() throws {
+      for digit in "54326464" { try button("nineKey\(digit)", in: controller).sendActions(for: .primaryActionTriggered) }
+      controller.view.layoutIfNeeded()
     }
-    let preedit = descendants(controller.view).first { $0.accessibilityIdentifier == "preeditButton" }?
-      .accessibilityLabel ?? ""
+    func preeditTitle() -> String {
+      (descendants(controller.view).first { $0.accessibilityIdentifier == "preeditButton" } as? UIButton)?
+        .configuration?.title ?? ""
+    }
+    try typeDigits()
+    // 等到词块画上、且皮肤版式已经落到上面（行栈间距 0.15em 加 6）再量宽度。只等词块不够：词块可能先按默认版式画，
+    // 皮肤稍后才来。超时时把这一拍的状态一起打出来，下一次红就能直接分辨「没候选」还是「版式没生效」。
+    var chips = visibleChips(in: controller)
+    var stack = chips.first.flatMap { ancestor(UIStackView.self, of: $0) }
+    var waited: TimeInterval = 0
+    var retyped = false
+    while waited < 5 {
+      chips = visibleChips(in: controller)
+      stack = chips.first.flatMap { ancestor(UIStackView.self, of: $0) }
+      if let stack, abs(stack.spacing - 10) <= 0.5 { break }
+      // 没有词块、读音也还空着，说明这一轮没进引擎；再补一次，之后的等待就能验到「引擎能出东西」。
+      if chips.isEmpty, !retyped, waited >= 2, preeditTitle().isEmpty {
+        retyped = true
+        try typeDigits()
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      waited += 0.05
+    }
+    let title = preeditTitle()
     let first = try XCTUnwrap(chips.first,
-                              "九键打 54326464 后候选条上没有词块（读音「\(preedit)」）；等待 2 秒仍为空")
-    let stack = try XCTUnwrap(ancestor(UIStackView.self, of: first))
-    XCTAssertEqual(stack.spacing, 10, accuracy: 0.5, "皮肤版式确实生效：间距是 0.15em 加 6")
+                              "九键打 54326464 后 5 秒仍没有词块（补按过一轮：\(retyped)）：读音「\(title)」，"
+                              + "方案 \(controller.inputScheme)，本地模式 \(controller.isInLocalMode)，"
+                              + "行栈间距 \(stack.map { "\($0.spacing)" } ?? "无")")
+    let row = try XCTUnwrap(ancestor(UIStackView.self, of: first))
+    XCTAssertEqual(row.spacing, 10, accuracy: 0.5, "皮肤版式确实生效：间距是 0.15em 加 6")
     func width(_ text: String) throws -> CGFloat {
       try XCTUnwrap(chips.first { $0.accessibilityLabel?.hasSuffix("：\(text)") == true }, "候选条上没有 \(text)").bounds.width
     }
