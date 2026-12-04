@@ -13,11 +13,12 @@ Status: implemented
 把键区高度和窗口高度拆成两件事，窗口分段撑高。
 
 - **键区独立定高**：给 `keyboardRoot` 加一条 `keyAreaHeightConstraint`（999），并把顶边那条 padding 约束降到 998。键区因此贴着窗口底部、高度只跟预览值走，窗口自己多高都撑不坏它。
-- **窗口分段撑高**：`adjustWindowBase` 记下打开时的窗口高度，`adjustWindowPad` 是额外撑出来的量。`growAdjustWindowIfNeeded()` 要求窗口至少装得下「键区 + 当前抬高」再留 `adjustWindowLead`（24 pt）余量，不够就往上撑一截，直到 `KeyboardHeightPercent.adjustmentRange` 的上限（+80）。一次调整最多撑两三次，每次宿主重排一次。
+- **窗口分段撑高**：`adjustWindowBase` 记下打开时的窗口高度，`adjustWindowPad` 是额外撑出来的量。打开时先垫出 `adjustWindowLead`（24 pt）余量，拖动时键区就在这段余量里升降；余量用尽（`adjustWindowRoom <= 0`）才往上撑一截，撑到「键区 + 24 pt」，直到 `KeyboardHeightPercent.adjustmentRange` 的上限（+80）。一次调整最多撑两三次，每次宿主重排一次。
+  - 判据必须是「余量用尽」，不能是「装不下键区 + 余量」：后者每往上拖一点就重新要求留满 24 pt，窗口变成逐帧长高，跟逐帧改高度没区别。CI 上 `testKeyboardAdjustCoversTheKeyboardAndSavesOnConfirm` 正是这么红的（273 变 283）。
 - **拖动只改键区**：`changeKeyboardAdjust` 改完值后调 `growAdjustWindowIfNeeded()`（可能撑窗口）再调 `updatePreferredKeyboardHeight()`（应用键区和窗口），键区真的跟着手指长高，窗口大多数帧不动。
 - **退出收回**：`closeKeyboardAdjust` 把 `adjustWindowPad` 归零，窗口收回实际高度，与抬高、宽度一起落定。
 - **遮罩铺满视图**：`dim.frame = bounds`（原来是 `dim.frame = keyboardFrame`）。撑出来的那段不属于键盘外框，但也会露出键盘底板，所以一并盖住。
-- **预览外框就是真实位置**：`adjustPreviewFrame` 不再用打开时的基线推示意位置，直接算「贴底、高度 = 预览高度、底边上移预览抬高」的那个矩形。
+- **预览外框就是真实位置**：`adjustPreviewFrame` 不再用打开时的基线推示意位置，直接算「贴底、高度 = 预览高度、底边上移预览抬高」的那个矩形。抬高取 `keyboardFrame.bottomLift`（已按能力过滤）而不是会话里存的值：iPhone 横屏不抬起，用存下的 40 pt 会把外框推出视图顶端。
 - **底部抬高也实时生效**：`applyKeyboardPlacement(appliesLift: false)` 改回默认的 `true`，键区跟着抬起、下方露出遮罩，否则外框和键盘会脱开。
 - **预览值以会话为准**：新增 `previewHeightAdjustment`，调整期间取 `adjustSession.state.heightAdjustment`，不吃 `sharedKeyboardHeightAdjustment`。`viewWillAppear` 之后才到的共享文档重读会把后者换掉，用它算会把正在预览的键区顶掉。
 - **上沿把手基准换成键区上沿**：`toolbarIconInset` 原来相对 `keyboardFrameGuide.layoutFrame.minY`（= 视图顶），窗口撑高后这个值会大出一整段、把手画到遮罩外，改成相对键区上沿。
@@ -41,7 +42,8 @@ Status: implemented
 - `KeyboardTests/settings/MorePanelFoldTests.swift`：
   - `testKeyboardAdjustCoversTheKeyboardAndSavesOnConfirm` 断言打开调整后窗口先撑出一段（`afterOpen > start`）、键区贴窗口底部且上沿在视图内；拖动 5% 后窗口不变（还在余量里）、`keyboardFrame.height == start + preview`（键区真的长高）、确认后窗口回到 `start + preview`。
   - `testBottomHandleLiftsTheKeyboardWithTheTopEdgeFixedAndSavesWhenTheKeyboardGoesAway` 断言拖动期间键区跟着抬高（`keyArea.maxY == height - 4 - padding.bottom`）、外框 `maxY == height - 4`，收起键盘后仍保存抬高。
-  - 其余键盘调整用例（横屏、单手、收窄、按钮避让、柄按下即开始、晚到文档不覆盖、换输入框保存、确认写文档失败回退）不受影响。
+  - 其余键盘调整用例（单手、收窄、按钮避让、柄按下即开始、晚到文档不覆盖、换输入框保存、确认写文档失败回退）不受影响。
+  - `testPhoneLandscapeOnlyAdjustsTheHeight` 改成按「整宽、贴窗口底部」断言，不再拿外框跟整个视图比：调整期间窗口本来就比键区高一截（那段余量），横屏里键区也不填满它。
 - 本机是 Windows、无 Xcode，iOS 编译与模拟器单测由 fork CI（`iOS Simulator (fork)` job）跑；纯逻辑的 `KeyboardAdjustLayoutTests` 不改、仍覆盖各边换算。
 
 ## Related notes

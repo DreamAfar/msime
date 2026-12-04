@@ -611,7 +611,11 @@ final class MorePanelFoldTests: XCTestCase {
     }
     XCTAssertEqual(accessibilityOrder(overlay), ["keyboardAdjustTop", "keyboardAdjustReset", "keyboardAdjustConfirm"],
                    "VoiceOver reaches only what is shown")
-    XCTAssertEqual(overlay.keyboardFrame, controller.view.bounds, "the stored lift and width are not drawn")
+    // 存下的抬高和宽度都不画出来：外框还是整宽、贴着窗口底部。窗口在调整期间比键区高一截（那段余量留给拖动），所以不比整个视图。
+    XCTAssertEqual(overlay.keyboardFrame.minX, 0, accuracy: 0.5)
+    XCTAssertEqual(overlay.keyboardFrame.width, controller.view.bounds.width, accuracy: 0.5)
+    XCTAssertEqual(overlay.keyboardFrame.maxY, controller.view.bounds.maxY, accuracy: 0.5,
+                   "the stored lift is not drawn")
     try control("keyboardAdjustConfirm", in: overlay).sendActions(for: .primaryActionTriggered)
     XCTAssertEqual(KeyboardLayoutPreference.placement, KeyboardPlacement(bottomLift: 40, widthPercent: 80, positionX: 0),
                    "and confirming keeps them for portrait")

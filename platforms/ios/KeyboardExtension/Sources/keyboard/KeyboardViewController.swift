@@ -11776,15 +11776,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     adjustSession.map { CGFloat($0.state.heightAdjustment) } ?? sharedKeyboardHeightAdjustment
   }
 
-  /// 调整期间窗口至少要装得下「键区 + 当前抬高」，再留一截余量给手指；不够就往上撑一段（`adjustWindowLead`），
-  /// 直到高度上限。这就是「拖到顶时再撑高一些」：每撑一次宿主重排一次，整个调整过程最多两三次，不会逐帧跳。
-  private func growAdjustWindowIfNeeded() {
-    guard adjustSession != nil else { return }
+  /// 调整期间窗口最多比打开时高多少：键区的高度上限（`adjustmentRange.upperBound`）就摆在窗口里，再高也没用。
+  private var adjustWindowCeiling: CGFloat {
     let lift = keyboardFrame.bottomLift
-    let wanted = preferredKeyboardHeight + previewHeightAdjustment + lift - adjustWindowBase + Self.adjustWindowLead
-    guard wanted > adjustWindowPad else { return }
-    let ceiling = preferredKeyboardHeight + KeyboardHeightPercent.adjustmentRange.upperBound + lift - adjustWindowBase
-    adjustWindowPad = max(0, min(wanted, ceiling))
+    return max(0, preferredKeyboardHeight + KeyboardHeightPercent.adjustmentRange.upperBound + lift - adjustWindowBase)
+  }
+
+  /// 键区（加底部抬高）比打开时高出多少。键区贴着窗口底部往上长，这个值越大，上方留给拖动的余量越少。
+  private var adjustWindowNeeded: CGFloat {
+    preferredKeyboardHeight + previewHeightAdjustment + keyboardFrame.bottomLift - adjustWindowBase
+  }
+
+  /// 窗口现在比「键区 + 抬高」多出来的空间。打开时先垫出 `adjustWindowLead`，拖动期间键区就在这段余量里升降。
+  private var adjustWindowRoom: CGFloat { adjustWindowPad - adjustWindowNeeded }
+
+  /// 键区顶到余量上限时才往上撑一段（`adjustWindowLead`），直到高度上限。这就是「拖到顶时再撑高一些」：
+  /// 每撑一次宿主重排一次，整个调整过程最多两三次，不会逐帧跳。余量还有的时候窗口不动，键区自己长。
+  private func growAdjustWindowIfNeeded() {
+    guard adjustSession != nil, adjustWindowRoom <= 0 else { return }
+    adjustWindowPad = min(max(0, adjustWindowNeeded + Self.adjustWindowLead), adjustWindowCeiling)
   }
 
   /// 此刻键盘调整的哪些项生效（`KeyboardAdjustCapabilities`）：iPhone 横屏和 iPad 上的手机形态不抬高、不收窄；单手模式和分离式键盘不收窄。
@@ -12096,10 +12106,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 调整期间遮罩画的「预览外框」：就是此刻键区在窗口里的真实位置——贴着窗口底部，高度是预览高度，底边按预览的抬高上移。
+  /// 抬高取生效值（`keyboardFrame` 已按能力过滤）：iPhone 横屏不抬起，存下的抬高不该把外框推出视图。
   private func adjustPreviewFrame(_ state: KeyboardAdjustState) -> CGRect {
     let guide = keyboardFrameGuide.layoutFrame
     let height = preferredKeyboardHeight + CGFloat(state.heightAdjustment)
-    let lift = CGFloat(state.placement.bottomLift)
+    let lift = keyboardFrame.bottomLift
     return CGRect(x: guide.minX, y: view.bounds.height - lift - height, width: guide.width, height: height)
   }
 
