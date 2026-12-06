@@ -18,6 +18,7 @@ struct KeyboardSettingsTabsView: View {
   }
 
   @State private var tab: Tab
+  @ObservedObject private var previewState = KeyboardPreviewState.shared
 
   init(initialTab: Tab = .layout) {
     _tab = State(initialValue: initialTab)
@@ -40,7 +41,8 @@ struct KeyboardSettingsTabsView: View {
       switch tab {
       case .keyLayout: KeyboardKeyLayoutSettingsView(embedded: true, tabBar: tabs)
       case .layout: KeyboardLayoutSettingsView(embedded: true, tabBar: tabs)
-      case .candidate: CandidateOptionsSettingsView(embedded: true, tabBar: tabs)
+      case .candidate:
+        CandidateOptionsSettingsView(embedded: true, tabBar: tabs, preview: AnyView(candidatePreview))
       case .toolbar: KeyboardToolbarSettingsView(embedded: true, tabBar: tabs)
       }
     }
@@ -48,6 +50,16 @@ struct KeyboardSettingsTabsView: View {
     .navigationBarTitleDisplayMode(.inline)
     .designCanvasBackground()
     .tint(MetasequoiaTheme.accent)
+    // 进入和回到前台都重读一次共享预览状态：工具栏开关可能在键盘里改过，四个分段的顶栏要用最新的。
+    .reloadOnAppearAndActive { previewState.reload() }
+  }
+
+  /// 候选栏分段的顶栏是候选词行，字号和行高读共享状态，随候选栏页的两个滑块实时变。
+  private var candidatePreview: some View {
+    KeyboardPreviewPane(
+      state: previewState, skin: KeyboardTheme.current, nineKey: false, letterGrid: nil,
+      keyLayout: TouchKeyLayoutStyle.mirrored, topStrip: .candidates,
+      candidateFontSize: previewState.candidateFontSize, identifier: "candidateKeyboardPreview")
   }
 
   private static let tabs: [Tab] = [.keyLayout, .layout, .candidate, .toolbar]

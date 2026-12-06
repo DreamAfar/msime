@@ -438,6 +438,8 @@ targets:
       - path: App/Sources/app/ViewRequestGeneration.swift
       - path: App/Sources/app/ViewRequestTask.swift
       - path: App/Sources/app/DesignKit.swift
+      # 键盘页四个分段共用的预览状态。候选栏页（也在本目标里）读写它；它引用的偏好类型都在 SharedUI。
+      - path: App/Sources/app/KeyboardPreviewState.swift
       - path: App/Sources/settings/IOSCloudSettings.swift
       - path: App/Sources/keyboard/KeyboardChatHistoryPolicy.swift
       # 经 Rust 的账号与云端请求（#8201 迁移计划 4c），各自的测试在 KeyboardTests 里对着替身函数表跑。

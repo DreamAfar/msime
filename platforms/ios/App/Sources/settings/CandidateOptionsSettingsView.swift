@@ -12,6 +12,10 @@ struct CandidateOptionsSettingsView: View {
   var embedded = false
   /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
   var tabBar: AnyView?
+  /// 容器传入的统一预览：候选栏页被单测目标单独编译，不能引用键盘目录的预览组件，所以由容器画好注入。
+  var preview: AnyView?
+  /// 四个分段共用的预览状态，候选字号和栏高滑块写这里，预览实时跟着变。
+  @ObservedObject private var previewState = KeyboardPreviewState.shared
 
   @State private var multilingualEnabled = false
   @State private var multilingualLanguages = ["chinese", "english", "japanese"]
@@ -56,9 +60,10 @@ struct CandidateOptionsSettingsView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      // 候选栏页原先没有预览；只在嵌进键盘分段容器时补一张，独立打开时保持原样。
-      // 用本页已有的候选预览卡，跟着共享文档的字号、字体和候选配色走。
-      if embedded {
+      // 嵌进键盘分段容器时用容器画好的统一预览；独立打开时保留原来的候选预览卡。
+      if embedded, let preview {
+        preview
+      } else if !embedded {
         CandidatePreviewCard(theme: KeyboardTheme.current, document: previewPreferences,
                              systemDark: colorScheme == .dark, fontSize: candidateSize)
           .padding(.horizontal, 16)
@@ -227,7 +232,10 @@ struct CandidateOptionsSettingsView: View {
     let size = storedTop(CandidateFontPreference.candidateKey, $candidateSize)
     return Binding(get: { Double(candidateSize) }, set: { value in
       let rounded = Int(value.rounded())
-      if rounded != candidateSize { size.wrappedValue = rounded }
+      if rounded != candidateSize {
+        size.wrappedValue = rounded
+        previewState.candidateFontSize = rounded
+      }
     })
   }
 
@@ -238,6 +246,7 @@ struct CandidateOptionsSettingsView: View {
       let rounded = Int((value / Double(step)).rounded()) * step
       guard rounded != scalePercent, CandidateFontPreference.scaleRange.contains(rounded) else { return }
       scalePercent = rounded
+      previewState.stripScale = CGFloat(rounded) / 100
       write {
         if rounded == CandidateFontPreference.defaultScalePercent {
           $0.removeValue(forKey: CandidateFontPreference.scaleKey)
@@ -345,6 +354,8 @@ struct CandidateOptionsSettingsView: View {
     candidateSize = CandidateFontPreference.candidateSize(in: preferences, tablet: tablet)
     preeditSize = CandidateFontPreference.preeditSize(in: preferences, tablet: tablet)
     scalePercent = CandidateFontPreference.scalePercent(in: preferences)
+    previewState.candidateFontSize = candidateSize
+    previewState.stripScale = CGFloat(scalePercent) / 100
     fontFamily = preferences[CandidateFontPreference.familyKey] as? String ?? CandidateFontPreference.defaultFamily
     englishFamily = (preferences[CandidateFontPreference.englishFamilyKey] as? String).flatMap { $0.isEmpty ? nil : $0 }
     fontFamilies = CandidateFontPreference.families(in: preferences)

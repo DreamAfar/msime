@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""iOS「按键布局」设置：键盘页的入口只在本版本至少提供一组时显示，入口说明取自 SharedUI 里三端共用的文字、收在标题旁的「?」里；子页是键盘类型分段、整块预览加等宽样式胶囊和当前样式说明（胶囊行末的「?」）的一张卡片（26 键卡片里还有「符」与「123」互换开关，每张卡片都有「中/英键放在空格左边」开关，开关的说明都在「?」里，9 键卡片里还有「九键左侧符号」导航行），下面是「数字键盘」一组胶囊（说明在组名旁的「?」里，组末是「数字键盘左侧符号」导航行）和顶部数字行开关；两张符号表共用一个编辑页（KeyLayoutStyleTests 与 NineKeySidebarSettingsTests 钉住文字本身、预览的底行和高亮、编辑规则）。"""
+"""iOS「按键布局」设置：键盘页的入口只在本版本至少提供一组时显示（嵌进键盘分段容器时由分段替代，不再重复这一行），入口说明取自 SharedUI 里三端共用的文字、收在标题旁的「?」里；子页顶部是四页共用的预览头（KeyboardPreviewPane，与「标准」不同的键描强调色、自定义的九键符号栏整栏描边），下面一张卡片里先是键面类型胶囊（只有一类时不画），再是等宽样式胶囊和当前样式说明（胶囊行末的「?」）（26 键卡片里还有「符」与「123」互换开关，每张卡片都有「中/英键放在空格左边」开关，开关的说明都在「?」里，9 键卡片里还有「九键左侧符号」导航行），下面是「数字键盘」一组胶囊（说明在组名旁的「?」里，组末是「数字键盘左侧符号」导航行）和顶部数字行开关；两张符号表共用一个编辑页（KeyLayoutStyleTests 与 NineKeySidebarSettingsTests 钉住文字本身、预览的底行和高亮、编辑规则）。"""
 from pathlib import Path
 import re
 import unittest
@@ -9,6 +9,9 @@ KEYBOARD = ROOT / "platforms/ios/App/Sources/keyboard"
 LAYOUT_PAGE = KEYBOARD / "KeyboardLayoutSettingsView.swift"
 KEY_LAYOUT_PAGE = KEYBOARD / "KeyboardKeyLayoutSettingsView.swift"
 SIDEBAR_EDITOR = KEYBOARD / "NineKeySidebarEditorView.swift"
+# 四页共用的预览头和它画的键盘，键面高亮、底行点击和读屏都由这两个文件决定。
+PANE = KEYBOARD / "KeyboardPreviewPane.swift"
+SKIN = KEYBOARD / "KeyboardSkinPreview.swift"
 SETTINGS_DESIGN = ROOT / "platforms/ios/App/Sources/app/SettingsDesign.swift"
 
 
@@ -26,7 +29,8 @@ class KeyLayoutSettingsContract(unittest.TestCase):
 
     def test_entry_row_is_gated_on_the_offering(self):
         source = LAYOUT_PAGE.read_text()
-        gate = source.index("if TouchKeyLayoutOffering.edition.offersAnyGroup {")
+        # 嵌进键盘分段容器时这一行由分段替代，不再重复；独立打开时仍是入口，且只在本版本提供任一类键面时列。
+        gate = source.index("if !embedded && TouchKeyLayoutOffering.edition.offersAnyGroup {")
         link = source.index("NavigationLink(destination: KeyboardKeyLayoutSettingsView())")
         identifier = source.index('.accessibilityIdentifier("keyLayoutSettingsLink")')
         self.assertLess(gate, link)
@@ -46,24 +50,30 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         for old in ("choiceGroup(", "KeyLayoutRowPreview", "twentySixKeyFooter", "letterGridFooter", "nineKeyFooter"):
             self.assertNotIn(old, self.source, old)
 
-    def test_kind_segments_list_the_offered_kinds_and_start_on_the_current_keyboard(self):
-        self.assertIn("if offering.kinds.count > 1 { kindPicker(kind) }", self.body)
-        self.assertLess(self.body.index("kindPicker(kind)"), self.body.index("styleCard(kind)"))
-        picker = member(self.source, "  private func kindPicker(")
-        self.assertIn("items: offering.kinds.map { ($0.title, $0) },", picker)
-        self.assertIn("itemIdentifier: { $0.identifier }", picker)
-        # 切分段只换显示的那一类，不写偏好。
+    def test_kind_pills_list_the_offered_kinds_and_start_on_the_current_keyboard(self):
+        # 键面类型从页面顶部的独立分段改成样式卡片里的第一行胶囊：同一套等宽画法，只有一类时不画。
+        card = member(self.source, "  private func styleCard(")
+        self.assertIn("if offering.kinds.count > 1 { kindPills(kind) }", card)
+        self.assertLess(card.index("kindPills(kind)"), card.index("stylePills(kind)"))
+        picker = member(self.source, "  private func kindPills(")
+        self.assertIn("pills(offering.kinds, selected: selected, title: \\.title,", picker)
+        self.assertIn("identifier: { $0.identifier })", picker)
+        # 切胶囊只换预览和样式选项，不写偏好。
         self.assertNotIn("save(", picker)
+        self.assertIn("kind = next", picker)
+        self.assertIn("kindPicked = true", picker)
         self.assertIn("initialKind(current: current.kind)", self.source)
         self.assertIn("if !kindPicked { kind = offering.initialKind(current: current.kind) }", self.source)
 
-    def test_style_card_holds_preview_pills_and_the_current_styles_note(self):
+    def test_style_card_holds_the_kind_and_style_pills_and_the_current_styles_note(self):
         card = member(self.source, "  private func styleCard(")
-        preview = card.index("KeyLayoutKeyboardPreview(kind: kind, style: style,")
+        kind_pills = card.index("kindPills(kind)")
         pills = card.index("stylePills(kind)")
         note = card.index("if let note = kind.note(style) {")
-        self.assertLess(preview, pills)
+        self.assertLess(kind_pills, pills)
         self.assertLess(pills, note)
+        # 预览不再是卡片里的一块：四页共用页面顶部的 KeyboardPreviewPane，卡片只放选项和开关。
+        self.assertNotIn("KeyboardSkinPreview", card)
         # 说明收进胶囊行末的「?」，没有说明的样式不画；读屏说出这是「当前样式」的说明。
         self.assertIn('DesignInfoTip(text: note, subject: "当前样式")', card[note:])
         self.assertIn('.accessibilityIdentifier("keyLayoutStyleNote")', card[note:])
@@ -122,8 +132,8 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("KeyboardLayoutPreference.hideSymbolKey = enabled", toggle)
         self.assertIn('.accessibilityIdentifier("keyLayoutHideSymbolSwitch")', toggle)
         self.assertEqual(self.source.count("TouchKeyLayoutOffering.hideSymbolTitle"), 1, "one toggle, 26-key cards with 符")
-        # 预览和读偏好都跟着这个开关走。
-        self.assertIn("hideSymbol: hidesSymbolKey", self.source)
+        # 预览和读偏好都跟着这个开关走（预览头把 hidesSymbol 交给共用的键盘预览）。
+        self.assertIn("hidesSymbol: hidesSymbolKey", self.source)
         self.assertIn("hidesSymbolKey = KeyboardLayoutPreference.hideSymbolKey", self.source)
 
     def test_number_pad_group_uses_the_same_pills_below_the_style_card(self):
@@ -136,7 +146,7 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("pills(TouchNumberPadSpace.allCases, selected: style.numberPadSpace, title: \\.title,", group)
         self.assertIn('identifier: { "keyLayoutNumberPad_\\($0.rawValue)" }) { save(TouchKeyLayoutStyle.save(numberPadSpace: $0)) }', group)
         self.assertEqual(self.source.count("TouchKeyLayoutOffering.numberPadFooter"), 1, "the note is only behind the group's 「?」")
-        self.assertNotIn("KeyLayoutKeyboardPreview", group)
+        self.assertNotIn("KeyboardSkinPreview", group)
 
     def test_nine_key_card_lists_the_letter_sidebar_row_after_the_note(self):
         # #10223：「九键左侧符号」是 9 键分段卡片里说明之后的一行，与 26 键卡片的互换开关同一种写法。
@@ -161,12 +171,17 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn(".buttonStyle(PressFillButtonStyle())", link)
         self.assertIn('.accessibilityIdentifier("keyLayoutSidebar_\\(table.rawValue)")', link)
 
-    def test_nine_key_preview_draws_the_letter_table_and_highlights_a_custom_one(self):
-        preview = self.source[self.source.index("private struct KeyLayoutKeyboardPreview: View {"):]
-        self.assertIn("let marks = TouchKeyLayoutKind.previewSidebar(style)", preview)
-        self.assertIn("let sidebarHighlighted = kind.highlightsSidebar(style)", preview)
-        self.assertEqual(preview.count("sidebar(marks, highlighted: sidebarHighlighted)"), 2)
-        self.assertNotIn("TypingKeyHeatmap.nineKeySidebar(", preview)
+    def test_nine_key_preview_highlights_a_custom_sidebar(self):
+        # 9 键左侧符号栏用了自定义符号表时整栏描强调色：页面把 kind.highlightsSidebar(style) 交给共用预览头，
+        # 键盘预览按九键字母层的符号表逐格描；底行「与标准不同」的键同样从这一页传进去。
+        self.assertIn("highlightedSlots: kind.highlightedSlots(style),", self.source)
+        self.assertIn("highlightsSidebar: kind.highlightsSidebar(style),", self.source)
+        pane = PANE.read_text()
+        self.assertIn("highlightsSidebar: highlightsSidebar,", pane)
+        skin = SKIN.read_text()
+        self.assertIn("nineKeySidebar(layer.nineKeySidebar)", skin)
+        self.assertIn("if highlightsSidebar {", skin)
+        self.assertNotIn("TypingKeyHeatmap.nineKeySidebar(", skin)
 
     def test_sidebar_editor_saves_one_table_and_draws_no_preview(self):
         editor = SIDEBAR_EDITOR.read_text()
@@ -179,7 +194,7 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("TouchKeyLayoutStyle.save(sidebar: draft.symbols, table: table)", editor)
         self.assertIn("SettingsSaveFailure.message", editor)
         self.assertIn(".navigationTitle(table.title)", editor)
-        self.assertNotIn("KeyLayoutKeyboardPreview", editor)
+        self.assertNotIn("KeyboardSkinPreview", editor)
         self.assertNotIn("updateSharedPreferences", editor, "the editor writes only through TouchKeyLayoutStyle.save")
 
     def test_settings_search_finds_both_sidebar_rows(self):
@@ -193,13 +208,15 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("save(TouchKeyLayoutStyle.save(numberRow: $0))", rows)
         self.assertIn('.accessibilityIdentifier("keyLayoutNumberRowToggle")', rows)
 
-    def test_preview_is_hidden_from_accessibility(self):
-        preview = self.source[self.source.index("private struct KeyLayoutKeyboardPreview: View {"):]
-        body = member(preview, "  var body: some View {")
+    def test_preview_is_one_accessibility_element_with_a_spoken_label(self):
+        # 预览由四页共用的 KeyboardSkinPreview 画：整块是一个无障碍元素，读屏只读一句「…完整键盘预览」，
+        # 里面的每个键都不单独进树。整块带一个标识给 UI 测试拖动和点按用，键上没有任何标识。
+        skin = SKIN.read_text()
+        body = member(skin, "  var body: some View {")
         self.assertIn(".accessibilityElement(children: .ignore)", body)
-        self.assertIn(".accessibilityHidden(true)", body)
-        # 加了标识的子元素会重新出现在读屏和 UI 测试的树里，预览里不给任何键标识。
-        self.assertNotIn(".accessibilityIdentifier(", preview)
+        self.assertIn('.accessibilityLabel("\\(skin.title)，\\(layoutTitle)完整键盘预览")', body)
+        self.assertIn('.accessibilityIdentifier("fullKeyboardSkinPreview")', body)
+        self.assertEqual(skin.count(".accessibilityIdentifier("), 1, "the keys carry no identifiers")
 
 
 class LetterSwipePreviewContract(unittest.TestCase):
@@ -216,7 +233,8 @@ class LetterSwipePreviewContract(unittest.TestCase):
 
     def test_preview_keys_tap_opens_the_editor_sheet(self):
         # 预览图把每键徽标和点击回调交给 KeyboardSkinPreview，点字母键设一个编辑目标。
-        self.assertIn("letterBadges: letterSwipeBadges, onLetterTap:", self.source)
+        self.assertIn("letterBadges: letterSwipeBadges,", self.source)
+        self.assertIn("onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,", self.source)
         self.assertIn(".sheet(item: $editingLetter, onDismiss: refreshLetterSwipeBadges)", self.source)
         self.assertIn("LetterSwipeKeyEditorSheet(letter: target.letter)", self.source)
         self.assertIn("private struct LetterSwipeSheetTarget: Identifiable", self.source)
@@ -224,10 +242,11 @@ class LetterSwipePreviewContract(unittest.TestCase):
 
     def test_preview_bottom_keys_tap_opens_the_bottom_editor(self):
         # 预览图的底行也能点：空格、中/英、符、表情、回车、逗号、句号各打开自己那一行；
-        # 123、地球和 0 不是可配的底行键，点了不响应。
-        self.assertIn("onBottomKeyTap: { slot in", self.source)
+        # 123、地球和 0 不是可配的底行键，点了不响应。预览图报的是底行槽位，
+        # 槽位到可配按键的映射在共用预览头里，四页点同一套键都进同一个编辑页。
+        self.assertIn("onBottomKeyTap: { editingBottomKey = $0 },", self.source)
         self.assertIn("BottomKeySwipeEditorSheet(key: key)", self.source)
-        mapping = member(self.source, "  private func bottomSwipeKey(for slot: TouchBottomRowLayout.Slot)")
+        mapping = member(PANE.read_text(), "  private func bottomSwipeKey(for slot: TouchBottomRowLayout.Slot)")
         for slot, key in [("space", "space"), ("language", "language"), ("symbols", "symbols"),
                           ("emoji", "emoji"), ("returnKey", "enter"), ("comma", "punctuation"),
                           ("period", "period")]:

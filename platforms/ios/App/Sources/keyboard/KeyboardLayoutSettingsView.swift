@@ -12,10 +12,9 @@ struct KeyboardLayoutSettingsView: View {
   var embedded = false
   /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
   var tabBar: AnyView?
+  /// 四个分段共用的预览几何，独立从搜索或深链打开时也读同一份。
+  @ObservedObject private var previewState = KeyboardPreviewState.shared
 
-  @State private var keySpacing = KeyboardLayoutPreference.keySpacing
-  @State private var rowSpacing = KeyboardLayoutPreference.rowSpacing
-  @State private var height = KeyboardLayoutPreference.heightAdjustment
   @State private var skin = KeyboardTheme.current
   @State private var scheme = InputSchemePreference.scheme
   @State private var shuangpinLayout = TouchShuangpinLayoutPreference.layout
@@ -51,8 +50,6 @@ struct KeyboardLayoutSettingsView: View {
   @State private var preciseNineKey = false
   /// 「按键布局」里的顶部数字行决定手机键盘有几排，高度百分比按它算（`heightPercent`）。
   @State private var keyLayoutStyle = TouchKeyLayoutStyle.mirrored
-  @State private var dragBase: (height: Double, keySpacing: Double, rowSpacing: Double)?
-  @State private var dragAxis: Axis?
   @State private var saveFailed = false
   /// 点预览图字母键后要编辑上下滑动作的字母；非 nil 时弹出设置 Sheet。
   @State private var editingLetter: LetterSwipeSheetTarget? = nil
@@ -73,10 +70,6 @@ struct KeyboardLayoutSettingsView: View {
   @State private var keySoundPacks: [KeySoundPackPolicy.Pack]?
   @State private var keySoundSaveFailed = false
 
-  private enum Axis { case vertical, horizontal }
-  /// 一次保存只写用户刚动的那一项，见 `save(_:)`。
-  private enum Field { case height, keySpacing, rowSpacing }
-  private static let spacingDragScale: Double = 18
   private static let preciseNineKeyKey = "touch_nine_key_precise"
 
   var body: some View {
@@ -140,40 +133,18 @@ struct KeyboardLayoutSettingsView: View {
 
   private var preview: some View {
     let face = previewFace
-    return VStack(spacing: 6) {
-      grip
-      KeyboardSkinPreview(
-        skin: skin, nineKey: face.nineKey, letterGrid: face.letterGrid,
-        layout: KeyboardGeometry(keySpacing: keySpacing, rowSpacing: rowSpacing, showsBottomLanguage: !hideLanguageKey,
-                                 hidesPunctuation: KeyboardLayoutPreference.hidePunctuationKey,
-                                 hidesSymbol: KeyboardLayoutPreference.hideSymbolKey),
-        heightAdjustment: height, keyLayout: previewKeyLayout, nineKeyZero: face.nineKeyZero,
-        letterBadges: letterSwipeBadges, onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,
-        onBottomKeyTap: { slot in
-          // 点预览图里的空格、中/英、符、表情、回车、逗号、句号，直接打开这个键的上滑/下滑设置；
-          // 123、地球和 0 不是可配的底行键（切层、切输入法、数字），点了什么也不做。
-          if let key = bottomSwipeKey(for: slot) { editingBottomKey = key }
-        }
-      )
-      .gesture(spacingDrag)
-      .accessibilityIdentifier("keyboardLayoutPreview")
-      Text(dragHint).font(.caption2).foregroundStyle(MetasequoiaTheme.sub)
-    }
-    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
-  }
-
-  /// 预览图底行槽位 → 可配的底行按键。123、地球和 0 没有上下滑设置，返回 nil。
-  private func bottomSwipeKey(for slot: TouchBottomRowLayout.Slot) -> BottomKeySwipeKey? {
-    switch slot {
-    case .space: return .space
-    case .language: return .language
-    case .symbols: return .symbols
-    case .emoji: return .emoji
-    case .returnKey: return .enter
-    case .comma: return .punctuation
-    case .period: return .period
-    case .layer, .globe, .zero: return nil
-    }
+    return KeyboardPreviewPane(
+      state: previewState, skin: skin, nineKey: face.nineKey, letterGrid: face.letterGrid,
+      keyLayout: previewKeyLayout,
+      topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
+      hidesLanguage: hideLanguageKey,
+      hidesPunctuation: KeyboardLayoutPreference.hidePunctuationKey,
+      hidesSymbol: KeyboardLayoutPreference.hideSymbolKey,
+      nineKeyZero: face.nineKeyZero,
+      letterBadges: letterSwipeBadges,
+      onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,
+      onBottomKeyTap: { editingBottomKey = $0 },
+      heightPercentText: heightPercent)
   }
 
   /// 能点预览图的字母键进编辑页：停在 26 键，且滑动或长按选项至少一个开着——
@@ -206,75 +177,6 @@ struct KeyboardLayoutSettingsView: View {
       return binding.trimmedText
     }
     return binding.action.shortTitle(symbol: LetterHintSymbols.hint(for: letter))
-  }
-
-  private var grip: some View {
-    Capsule()
-      .fill(MetasequoiaTheme.accent.opacity(0.35))
-      .frame(width: 44, height: 5)
-      .frame(maxWidth: .infinity)
-      .frame(height: 26)
-      .contentShape(Rectangle())
-      .gesture(heightDrag)
-      .accessibilityIdentifier("keyboardHeightGrip")
-      .accessibilityLabel("键盘高度")
-      .accessibilityValue(heightPercent(height))
-      .accessibilityAdjustableAction { direction in
-        height = SharedNumber.clamped(height + (direction == .increment ? 2 : -2), to: KeyboardLayoutPreference.heightAdjustmentRange)
-        save(.height)
-      }
-  }
-
-  private var dragHint: String {
-    switch dragAxis {
-    case .vertical: return "行间距 \(String(format: "%.1f", rowSpacing))"
-    case .horizontal: return "按键间距 \(String(format: "%.1f", keySpacing))"
-    case nil: return "拖上面的把手改高度，在键盘上左右拖改键距、上下拖改行间距"
-    }
-  }
-
-  private var heightDrag: some Gesture {
-    DragGesture(minimumDistance: 1)
-      .onChanged { value in
-        let base = dragBase ?? snapshot()
-        if dragBase == nil { dragBase = base }
-        height = SharedNumber.clamped(base.height - Double(value.translation.height), to: KeyboardLayoutPreference.heightAdjustmentRange)
-      }
-      .onEnded { _ in
-        dragBase = nil
-        save(.height)
-      }
-  }
-
-  private var spacingDrag: some Gesture {
-    DragGesture(minimumDistance: 4)
-      .onChanged { value in
-        let base = dragBase ?? snapshot()
-        if dragBase == nil { dragBase = base }
-        let axis = dragAxis
-          ?? (abs(value.translation.height) >= abs(value.translation.width) ? .vertical : .horizontal)
-        dragAxis = axis
-        switch axis {
-        case .vertical:
-          rowSpacing = KeyboardGeometry.clamped(base.rowSpacing + Double(value.translation.height) / Self.spacingDragScale, 4, 10)
-        case .horizontal:
-          keySpacing = KeyboardGeometry.clamped(base.keySpacing + Double(value.translation.width) / Self.spacingDragScale, 3, 6)
-        }
-      }
-      .onEnded { _ in
-        let axis = dragAxis
-        dragBase = nil
-        dragAxis = nil
-        switch axis {
-        case .vertical: save(.rowSpacing)
-        case .horizontal: save(.keySpacing)
-        case nil: break
-        }
-      }
-  }
-
-  private func snapshot() -> (height: Double, keySpacing: Double, rowSpacing: Double) {
-    (height, keySpacing, rowSpacing)
   }
 
   // MARK: - 分组
@@ -344,12 +246,12 @@ struct KeyboardLayoutSettingsView: View {
           .accessibilityIdentifier("appPhoneSplitSwitch")
       }
       DesignDivider()
-      sliderRow("键盘高度", value: $height, range: KeyboardLayoutPreference.heightAdjustmentRange, identifier: "appKeyboardHeightSlider",
+      sliderRow("键盘高度", value: $previewState.height, range: KeyboardLayoutPreference.heightAdjustmentRange, identifier: "appKeyboardHeightSlider",
                 field: .height, format: heightPercent)
       DesignDivider()
-      sliderRow("按键间距", value: $keySpacing, range: 3...6, identifier: "appKeySpacingSlider", field: .keySpacing)
+      sliderRow("按键间距", value: $previewState.keySpacing, range: 3...6, identifier: "appKeySpacingSlider", field: .keySpacing)
       DesignDivider()
-      sliderRow("行间距", value: $rowSpacing, range: 4...10, identifier: "appRowSpacingSlider", field: .rowSpacing)
+      sliderRow("行间距", value: $previewState.rowSpacing, range: 4...10, identifier: "appRowSpacingSlider", field: .rowSpacing)
     }
   }
 
@@ -682,7 +584,7 @@ struct KeyboardLayoutSettingsView: View {
     value: Binding<Double>,
     range: ClosedRange<Double>,
     identifier: String,
-    field: Field,
+    field: KeyboardPreviewState.GeometryField,
     format: @escaping (Double) -> String = { String(format: "%.1f", $0) }
   ) -> some View {
     InlineSliderRow(title: title, value: value, range: range, identifier: identifier, format: format) { save(field) }
@@ -710,7 +612,7 @@ struct KeyboardLayoutSettingsView: View {
   private func heightPercent(_ adjustment: Double) -> String {
     let tablet = UIDevice.current.userInterfaceIdiom == .pad
     let keyBlock = KeyboardHeightPercent.portraitKeyBlockHeight(
-      tablet: tablet, numberRow: tablet && tabletFullKeys && drawsNumberRow, rowSpacing: CGFloat(rowSpacing),
+      tablet: tablet, numberRow: tablet && tabletFullKeys && drawsNumberRow, rowSpacing: CGFloat(previewState.rowSpacing),
       phoneNumberRow: !tablet && drawsPhoneNumberRow)
     return "\(KeyboardHeightPercent.percent(adjustment: CGFloat(adjustment), keyBlock: keyBlock))%"
   }
@@ -775,12 +677,8 @@ struct KeyboardLayoutSettingsView: View {
   /// The drags and sliders only move the preview while they run; the settled value is saved here, into the shared document the keyboard reloads. A save the document refuses puts the page back to what is stored.
   ///
   /// 只写动过的那一项：页面上其余的值可能已经过时（键盘里刚调过高度，这一页还停在后台），一起写回去就会把键盘里的调整盖掉。
-  private func save(_ field: Field) {
-    let saved = switch field {
-    case .height: KeyboardLayoutPreference.saveGeometry(heightAdjustment: height)
-    case .keySpacing: KeyboardLayoutPreference.saveGeometry(keySpacing: keySpacing)
-    case .rowSpacing: KeyboardLayoutPreference.saveGeometry(rowSpacing: rowSpacing)
-    }
+  private func save(_ field: KeyboardPreviewState.GeometryField) {
+    let saved = previewState.save(field)
     saveFailed = !saved
     if saveFailed { readPreferences() }
   }
@@ -838,9 +736,9 @@ struct KeyboardLayoutSettingsView: View {
     scheme = InputSchemePreference.current(in: preferences).scheme
     shuangpinLayout = TouchShuangpinLayoutPreference.layout(in: preferences)
     wubiLayout = TouchWubiLayoutPreference.layout(in: preferences)
-    keySpacing = KeyboardLayoutPreference.keySpacing
-    rowSpacing = KeyboardLayoutPreference.rowSpacing
-    height = KeyboardLayoutPreference.heightAdjustment
+    previewState.height = KeyboardLayoutPreference.heightAdjustment
+    previewState.keySpacing = KeyboardLayoutPreference.keySpacing
+    previewState.rowSpacing = KeyboardLayoutPreference.rowSpacing
     skin = KeyboardTheme.reload(preferences)
     hideLanguageKey = KeyboardLayoutPreference.hideLanguageKey
     tabletFullKeys = KeyboardLayoutPreference.tabletFullKeys
@@ -867,9 +765,9 @@ struct KeyboardLayoutSettingsView: View {
     KeyboardLayoutPreference.mirrorGeometry(preferences)
     quickSymbols = KeyboardLayoutPreference.quickPunctuationSymbols.joined()
     returnSymbols = KeyboardLayoutPreference.returnToLettersSymbols.joined()
-    keySpacing = KeyboardLayoutPreference.keySpacing
-    rowSpacing = KeyboardLayoutPreference.rowSpacing
-    height = KeyboardLayoutPreference.heightAdjustment
+    previewState.height = KeyboardLayoutPreference.heightAdjustment
+    previewState.keySpacing = KeyboardLayoutPreference.keySpacing
+    previewState.rowSpacing = KeyboardLayoutPreference.rowSpacing
     shuangpinKeyHints = KeyboardLayoutPreference.sharedShuangpinKeyHints(in: preferences)
     KeyboardLayoutPreference.shuangpinKeyHints = shuangpinKeyHints
     quanpinShift = KeyboardLayoutPreference.sharedQuanpinShift(in: preferences)

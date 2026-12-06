@@ -521,7 +521,7 @@ enum TouchKeyLayoutKind: String, CaseIterable, Hashable {
   }
 }
 
-/// 整块键盘预览（`KeyboardSkinPreview`：键盘页的实时预览，以及皮肤、工具栏、AI 皮肤和自定义皮肤编辑器各页的键盘缩略图）字母层的框架：画哪一类键面、顶上画不画 1 到 0、底行的键和份额，九键时左侧符号栏和右列各画什么。样式取用户在「按键布局」里选的（`TouchKeyLayoutStyle`，含「符」与「123」互换、中/英键放在空格左边和九键左侧符号），中/英键跟「隐藏中/英键」设置，键序和份额与键盘、「按键布局」页取自同一张表（`TouchKeyLayoutKind.bottomRow`、`TouchBottomRowLayout`、`TypingKeyHeatmap`），不另写一套。预览不做高亮，高亮只在「按键布局」页。
+/// 整块键盘预览（`KeyboardSkinPreview`：键盘页的实时预览，以及皮肤、工具栏、AI 皮肤和自定义皮肤编辑器各页的键盘缩略图）字母层的框架：画哪一类键面、顶上画不画 1 到 0、底行的键和份额，九键时左侧符号栏和右列各画什么。样式取用户在「按键布局」里选的（`TouchKeyLayoutStyle`，含「符」与「123」互换、中/英键放在空格左边和九键左侧符号），中/英键跟「隐藏中/英键」设置，键序和份额与键盘、「按键布局」页取自同一张表（`TouchKeyLayoutKind.bottomRow`、`TouchBottomRowLayout`、`TypingKeyHeatmap`），不另写一套。预览默认不画高亮；「按键布局」页把 `TouchKeyLayoutKind.highlightedSlots` 和 `highlightsSidebar` 传给预览，才给与「标准」不同的键和自定义符号栏描边。
 struct KeyboardPreviewLetterLayer: Equatable {
   let kind: TouchKeyLayoutKind
   /// 字母行上方画不画一排 1 到 0（`TouchKeyLayoutKind.drawsNumberRow`）：只在 26 键和 14/18 键上画。

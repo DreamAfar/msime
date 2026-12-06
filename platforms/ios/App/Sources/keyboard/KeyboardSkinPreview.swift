@@ -12,7 +12,7 @@ enum KeyboardPreviewTopStrip: Equatable {
   case reserved
 }
 
-/// 仅用于展示的键盘，不创建引擎会话，也不访问输入文档。字母层底行（26 键、14/18 键、9 键含右侧大回车）和顶部数字行按用户的「按键布局」画（`keyLayout`、`KeyboardPreviewLetterLayer`），与键盘对得上；不做高亮。
+/// 仅用于展示的键盘，不创建引擎会话，也不访问输入文档。字母层底行（26 键、14/18 键、9 键含右侧大回车）和顶部数字行按用户的「按键布局」画（`keyLayout`、`KeyboardPreviewLetterLayer`），与键盘对得上。默认不画高亮；「按键布局」页传入 `highlightedSlots` 时，把与「标准」不同的键描一圈强调色。
 struct KeyboardSkinPreview: View {
   let skin: KeyboardTheme
   let nineKey: Bool
@@ -23,12 +23,19 @@ struct KeyboardSkinPreview: View {
   var topStrip: KeyboardPreviewTopStrip = .candidates
   /// 「候选栏大小」的倍数：顶栏随它变矮或变高，按键不变；工具栏图标只随它缩小，与键盘的 `KeyboardToolbarButton.contentScale` 一致（#10137）。
   var stripScale: CGFloat = 1
+  /// 候选词行的字号点数；候选栏分段传当前设置，让预览跟着字号滑块变。nil 时沿用固定的文字样式，其他调用点的画法不变。
+  var candidateFontSize: Int? = nil
   /// 在 q–p 键的上角画数字提示，和设计稿的键盘缩略图一样。
   var letterHints: Bool = false
   /// 字母层底行和顶部数字行按的「按键布局」（底行样式、「符」与「123」互换、顶部数字行）。默认读 App Group 镜像，即这台设备上用户自己的选择：皮肤、工具栏和 AI 皮肤各页想让人看到皮肤装到自己键盘上的样子，所以都按它画；键盘页按正在用的方案校正后传进来。中/英键跟 `layout.showsBottomLanguage`。
   var keyLayout: TouchKeyLayoutStyle = TouchKeyLayoutStyle.mirrored
   /// 九键双拼字母层空格后面的 0。
   var nineKeyZero: Bool = false
+  /// 「按键布局」页的反馈：与「标准」不同的底行键在键外侧描一圈强调色，键位取自 `TouchKeyLayoutKind.highlightedSlots`。
+  /// 默认为空，皮肤、工具栏、候选栏等只做展示的预览不描；被挤动的键宽度没变，不描。
+  var highlightedSlots: Set<TouchBottomRowLayout.Slot> = []
+  /// 9 键左侧符号栏用了自定义符号表（与出厂不同）时，整栏每一格描强调色，取自 `TouchKeyLayoutKind.highlightsSidebar`。
+  var highlightsSidebar: Bool = false
   /// 每个字母键的动作徽标（如「下滑·粘贴」），画在键下方；只传被单独改过动作的键，其余键不标。为 nil 时不启用。
   var letterBadges: [String: String]? = nil
   /// 点字母键的回调（参数是小写字母）；为 nil 时字母键不可点。仅 26 键字母层生效。
@@ -128,14 +135,29 @@ struct KeyboardSkinPreview: View {
 
   private var candidateStrip: some View {
     HStack(spacing: 10) {
-      Text("ni hao").font(.caption).foregroundStyle(color(skin.accent))
-      Text("你好").font(.subheadline.weight(.medium))
-      Text("你号").font(.subheadline)
+      Text("ni hao").font(candidateHintFont)
+        .foregroundStyle(color(skin.accent))
+      Text("你好").font(candidateWordFont(weight: .medium))
+      Text("你号").font(candidateWordFont(weight: .regular))
       Spacer(minLength: 0)
-      Text(nineKey ? "九键" : letterGrid?.title ?? "全拼").font(.caption)
+      Text(nineKey ? "九键" : letterGrid?.title ?? "全拼").font(candidateHintFont)
+    }
+    .lineLimit(1)
+    .padding(.horizontal, 6).frame(height: Self.candidateStripHeight * stripScale)
+    .background(color(skin.keyBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+  }
 
-    }.padding(.horizontal, 6).frame(height: Self.candidateStripHeight * stripScale)
-      .background(color(skin.keyBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+  /// 候选词按「候选字号」与「候选栏大小」一起缩放，与键盘用同一条 `CandidateFontPreference.font`；
+  /// 没传字号时回到原来的 `.subheadline`，其他预览页的画法不变。
+  private func candidateWordFont(weight: Font.Weight) -> Font {
+    guard let size = candidateFontSize else { return Font.subheadline.weight(weight) }
+    let scale = CGFloat(size) / CGFloat(CandidateFontPreference.defaultCandidateSize) * stripScale
+    return Font(CandidateFontPreference.font(.subheadline, scale: scale)).weight(weight)
+  }
+
+  private var candidateHintFont: Font {
+    guard candidateFontSize != nil else { return .caption }
+    return candidateWordFont(weight: .regular)
   }
 
   /// 用皮肤配色画的空闲工具栏：品牌圆片，各项目等宽排列，最后是收起箭头。
@@ -276,10 +298,20 @@ struct KeyboardSkinPreview: View {
     row(TypingKeyHeatmap.numberRow.map(\.face))
   }
 
-  /// 九键左侧的标点栏，标点自上而下各占一格。
+  /// 九键左侧的标点栏，标点自上而下各占一格。用了自定义符号表时每一格在栏内描一圈强调色（`highlightsSidebar`）。
   private func nineKeySidebar(_ marks: [String]) -> some View {
     VStack(spacing: 5) {
-      ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in key(mark) }
+      ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
+        key(mark)
+          .overlay {
+            if highlightsSidebar {
+              RoundedRectangle(cornerRadius: skin.cornerRadius, style: .continuous)
+                .inset(by: 2)
+                .strokeBorder(MetasequoiaTheme.accent, lineWidth: 2)
+                .allowsHitTesting(false)
+            }
+          }
+      }
     }.frame(width: nineKeySidebarWidth)
   }
 
@@ -309,7 +341,10 @@ struct KeyboardSkinPreview: View {
       HStack(alignment: .top, spacing: 6) {
         VStack(spacing: spacing) {
           nineKeySidebar(layer.nineKeySidebar)
-          if let symbols = layer.bottomRow.first { bottomKey(symbols.slot).frame(height: Self.bottomRowHeight) }
+          if let symbols = layer.bottomRow.first {
+            bottomKey(symbols.slot).frame(height: Self.bottomRowHeight)
+              .overlay { slotHighlight(symbols.slot) }
+          }
         }.frame(width: side)
         VStack(spacing: spacing) {
           nineKeyGrid
@@ -321,6 +356,7 @@ struct KeyboardSkinPreview: View {
           }
           if let enter = layer.bottomRow.last {
             bottomKey(enter.slot).frame(height: rowHeight + spacing + Self.bottomRowHeight)
+              .overlay { slotHighlight(enter.slot) }
           }
         }.frame(width: side)
       }
@@ -345,6 +381,7 @@ struct KeyboardSkinPreview: View {
           }
         }
         .frame(width: unit * key.weight)
+        .overlay { slotHighlight(key.slot) }
       }
     }
     .frame(height: Self.bottomRowHeight)
@@ -377,6 +414,18 @@ struct KeyboardSkinPreview: View {
       }
     case .returnKey:
       if miniatureBottomRow { symbolKey("return", emphasized: true) } else { key("换行", emphasized: true) }
+    }
+  }
+
+  /// 「按键布局」页的反馈：与「标准」不同的键在键外侧隔一点描一圈强调色，与原来的整块示意图同一画法。
+  /// 回车本身是强调色实底，贴着键描会看不出来，所以往外让 3.5 点。
+  @ViewBuilder
+  private func slotHighlight(_ slot: TouchBottomRowLayout.Slot) -> some View {
+    if highlightedSlots.contains(slot) {
+      RoundedRectangle(cornerRadius: skin.cornerRadius, style: .continuous)
+        .inset(by: -3.5)
+        .strokeBorder(MetasequoiaTheme.accent, lineWidth: 2)
+        .allowsHitTesting(false)
     }
   }
 

@@ -8,6 +8,8 @@ struct KeyboardToolbarSettingsView: View {
   var embedded = false
   /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
   var tabBar: AnyView?
+  /// 四个分段共用的预览几何与工具栏顶栏。
+  @ObservedObject private var previewState = KeyboardPreviewState.shared
 
   @State private var toolbar = TouchToolbarPreference()
   @State private var phrases = TouchToolbarLocalPreference.phrases
@@ -61,6 +63,7 @@ struct KeyboardToolbarSettingsView: View {
                             selection: Binding(get: { hidden }, set: { enabled in
                               TouchToolbarLocalPreference.hidden = enabled
                               hidden = enabled
+                              reload()
                             }),
                             sheetTitle: "显示方式", identifier: "appToolbarDisplayMode")
           }
@@ -91,16 +94,12 @@ struct KeyboardToolbarSettingsView: View {
 
   private var rowHidden: Bool { previewItems == nil }
 
-  /// 当前皮肤下的键盘，带着这些开关组成的工具栏，工具栏不显示时只有按键；裁成设计稿的 14pt 圆角，外加一圈细线。
+  /// 四页统一的键盘预览，顶栏按本页当前开关算：写偏好后 `reload` 会同步共享工具栏项。
   private var preview: some View {
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    let strip: KeyboardPreviewTopStrip = previewItems.map { .toolbar($0) } ?? .reserved
-    return KeyboardSkinPreview(skin: skin, nineKey: false, topStrip: strip, stripScale: barScale, keyLayout: keyLayout)
-      .clipShape(shape)
-      .overlay(shape.strokeBorder(MetasequoiaTheme.hair, lineWidth: 1))
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("工具栏预览")
-      .accessibilityIdentifier("keyboardToolbarPreview")
+    KeyboardPreviewPane(
+      state: previewState, skin: skin, nineKey: false, letterGrid: nil, keyLayout: keyLayout,
+      topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
+      identifier: "keyboardToolbarPreview")
   }
 
   private func binding(_ source: Source) -> Binding<Bool> {
@@ -115,11 +114,13 @@ struct KeyboardToolbarSettingsView: View {
       return Binding(get: { phrases }, set: { enabled in
         TouchToolbarLocalPreference.phrases = enabled
         phrases = enabled
+        reload()
       })
     case .scheme:
       return Binding(get: { scheme }, set: { enabled in
         TouchToolbarLocalPreference.scheme = enabled
         scheme = enabled
+        reload()
       })
     }
   }
@@ -128,6 +129,7 @@ struct KeyboardToolbarSettingsView: View {
   private func save(_ next: TouchToolbarPreference) {
     saveFailed = !TouchToolbarPreference.save(next)
     toolbar = saveFailed ? TouchToolbarPreference.load() : next
+    reload()
   }
 
   /// 文档就是键盘将要使用的内容，包括从其他设备同步过来、还没有键盘镜像到 App Group 的值。本设备自己的开关会一并读取。
@@ -141,5 +143,8 @@ struct KeyboardToolbarSettingsView: View {
     barScale = CandidateFontPreference.barScale(in: preferences)
     guard let preferences else { return }
     toolbar = TouchToolbarPreference(in: preferences)
+    // 统一预览的顶栏和行高读共享状态；本页的开关和候选栏页的大小滑块改动都在这里同步过去。
+    previewState.toolbarItems = previewItems
+    previewState.stripScale = barScale
   }
 }
