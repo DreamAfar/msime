@@ -52,14 +52,17 @@ struct KeyboardSettingsTabsView: View {
     .tint(MetasequoiaTheme.accent)
     // 进入和回到前台都重读一次共享预览状态：工具栏开关可能在键盘里改过，四个分段的顶栏要用最新的。
     .reloadOnAppearAndActive { previewState.reload() }
+    // 键盘页是二级页：进来就收起底部标签栏，把纵向空间让给预览和表单，返回时系统恢复；
+    // 左滑返回仍走导航栈的边缘手势，与 AI 对话页一致。
+    .toolbar(.hidden, for: .tabBar)
   }
 
-  /// 候选栏分段的顶栏是候选词行，字号和行高读共享状态，随候选栏页的两个滑块实时变。
+  /// 候选栏分段的顶栏是候选词行，字号和行高读共享状态，随候选栏页的两个滑块实时变；
+  /// 键盘本身和另外三个分段是同一张，只有这一行不同。
   private var candidatePreview: some View {
     KeyboardPreviewPane(
-      state: previewState, skin: KeyboardTheme.current, nineKey: false, letterGrid: nil,
-      keyLayout: TouchKeyLayoutStyle.mirrored, topStrip: .candidates,
-      candidateFontSize: previewState.candidateFontSize, identifier: "candidateKeyboardPreview")
+      state: previewState, topStrip: .candidates,
+      identifier: "candidateKeyboardPreview")
   }
 
   private static let tabs: [Tab] = [.keyLayout, .layout, .candidate, .toolbar]

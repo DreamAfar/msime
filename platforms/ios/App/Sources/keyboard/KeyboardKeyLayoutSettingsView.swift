@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 「键盘 › 按键布局」：26 键、14 键与 18 键、9 键三类键面各选一种底行样式，26 键另有「26 键「符」与「123」互换」开关，每一类都有「中/英键放在空格左边」开关（三类是同一个偏好），9 键另有「九键左侧符号」一行，接着是「数字键盘」一组（空格在右列、0 右边或 0 左边，没选过时选中 iOS 原来的「空格在 0 右边」，再加「数字键盘左侧符号」一行），外加顶部数字行开关，对应共享偏好 `touch_twenty_six_key_style`、`touch_fourteen_key_style`、`touch_nine_key_style`、`touch_twenty_six_symbol_first`、`touch_language_key_side`、`touch_nine_key_sidebar_symbols`、`touch_number_pad_space`、`touch_nine_key_digit_sidebar_symbols` 与 `touch_number_row`（`TouchKeyLayoutStyle`）。三端同一套选项和画法，见 .agents/notes/implemented/feature/2026-10-27-touch-key-layout-styles.md、2026-10-29-touch-symbol-first-and-number-pad-space.md、2026-10-29-key-layout-page-redesign.md、2026-10-29-nine-key-sidebar-shared.md 与 2026-10-29-language-key-left-of-space.md。
 ///
-/// 自上而下：键盘页四分段共用的预览头（`KeyboardPreviewPane`，与「标准」不同的键按 `TouchKeyLayoutKind.highlightedSlots` 描强调色）、容器传入的分段控件、样式卡片——卡片里先是键面类型胶囊（`TouchKeyLayoutKind`，只有一类时不画），接着样式胶囊和当前样式的说明（没有副作用的样式不画这一行），之后是开关：26 键先是「符」与「123」互换，每类都有「中/英键放在空格左边」，9 键再接「九键左侧符号」导航行（右侧是当前表的摘要）；样式卡片下面是「数字键盘」一组，选项是同一套等宽胶囊、说明在胶囊下方、再下面是「数字键盘左侧符号」导航行，不画预览，本版本提供任一类键面时都列出；最下面单独一组是顶部数字行开关。两张符号表的编辑页是 `NineKeySidebarEditorView`。键面类型胶囊默认停在用户当前在用的中文键盘那一类；切换只换预览和样式按钮，不写偏好。本版本不提供的键面类型不列进胶囊，既没有中文 26 键也没有 14/18 键时不列顶部数字行开关（`TouchKeyLayoutOffering`）。改动只写刚选的那一项，键盘下次出现或重载文档时当场换上，不打断正在组的字。
+/// 自上而下：键盘页四分段共用的预览头（`KeyboardPreviewPane`，与「标准」不同的键按 `TouchKeyLayoutKind.highlightedSlots` 描强调色）、容器传入的分段控件、样式卡片——卡片里先是键面类型胶囊（`TouchKeyLayoutKind`，只有一类时不画），接着样式胶囊和当前样式的说明（没有副作用的样式不画这一行），之后是开关：26 键先是「符」与「123」互换，每类都有「中/英键放在空格左边」，9 键再接「九键左侧符号」导航行（右侧是当前表的摘要）；样式卡片下面是「数字键盘」一组，选项是同一套等宽胶囊、说明在胶囊下方、再下面是「数字键盘左侧符号」导航行，不画预览，本版本提供任一类键面时都列出；最下面单独一组是顶部数字行开关。两张符号表的编辑页是 `NineKeySidebarEditorView`。键面类型胶囊默认停在用户当前在用的中文键盘那一类；切换只换预览（四个分段一起换）和样式按钮，不写偏好。本版本不提供的键面类型不列进胶囊，既没有中文 26 键也没有 14/18 键时不列顶部数字行开关（`TouchKeyLayoutOffering`）。改动只写刚选的那一项，键盘下次出现或重载文档时当场换上，不打断正在组的字。
 struct KeyboardKeyLayoutSettingsView: View {
   /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
   var embedded = false
@@ -13,12 +13,6 @@ struct KeyboardKeyLayoutSettingsView: View {
 
   @State private var style = TouchKeyLayoutStyle.mirrored
   @State private var saveFailed = false
-  /// 分段控件停在哪一类；本版本一类都不列时为 nil。
-  @State private var kind: TouchKeyLayoutKind?
-  /// 用户点过分段后，回到前台重读文档时不再把分段拨回当前键盘那一类。
-  @State private var kindPicked = false
-  /// 14/18 键的预览画哪种字母格：用户当前在用 18 键时画 18 键，否则画 14 键。
-  @State private var letterGrid: LetterKeyGrid
   /// 用户隐藏了中/英键时预览也不画它，份额并进空格，与键盘一致。
   @State private var hidesLanguageKey = KeyboardLayoutPreference.hideLanguageKey
   /// 用户隐藏了逗号句号时预览也不画它们，份额并进空格，与键盘一致。
@@ -28,34 +22,23 @@ struct KeyboardKeyLayoutSettingsView: View {
   /// 本版本提供哪几类键面，决定分段列哪几类和要不要数字行开关。
   private let offering = TouchKeyLayoutOffering.edition
 
-  init(embedded: Bool = false, tabBar: AnyView? = nil) {
-    // 自定义 init 会盖掉成员构造式，分段容器传的两个参数要显式收进来。
-    self.embedded = embedded
-    self.tabBar = tabBar
-    // 先按 App Group 镜像定下分段，页面第一帧就停在对的那一类；出现时再按文档校正（`readPreferences`）。
-    let current = Self.currentKeyboard(in: nil)
-    _kind = State(initialValue: TouchKeyLayoutOffering.edition.initialKind(current: current.kind))
-    _letterGrid = State(initialValue: current.grid)
-  }
-
   var body: some View {
     VStack(spacing: 0) {
-      // 预览用四页统一的组件，顶栏画工具栏图标；仍由本页的键面状态驱动，点胶囊时当场更新。
-      // 与「标准」不同的键按 `highlightedSlots` 描边，和原来那张整块示意图一样。
-      if let kind {
+      // 预览是四页共用的那一张键盘，只有顶栏和描边按本页来：与「标准」不同的键按
+      // `highlightedSlots` 描强调色，是这一页的反馈。键面类型改由共享状态持有，
+      // 点胶囊时四个分段一起换，切页不会看到两种键盘。
+      if let kind = previewState.kind {
         KeyboardPreviewPane(
-          state: previewState, skin: KeyboardTheme.current, nineKey: kind == .nineKey,
-          letterGrid: kind == .letterGrid ? letterGrid : nil, keyLayout: style,
+          state: previewState,
           topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
-          hidesLanguage: hidesLanguageKey, hidesPunctuation: hidesPunctuationKey,
-          hidesSymbol: hidesSymbolKey, highlightedSlots: kind.highlightedSlots(style),
+          highlightedSlots: kind.highlightedSlots(style),
           highlightsSidebar: kind.highlightsSidebar(style),
           identifier: "keyLayoutKeyboardPreview")
       }
       if let tabBar { tabBar }
       ScrollView {
         VStack(spacing: 28) {
-          if let kind {
+          if let kind = previewState.kind {
             styleCard(kind)
           }
           if offering.offersAnyGroup { numberPadGroup }
@@ -86,8 +69,7 @@ struct KeyboardKeyLayoutSettingsView: View {
   private func kindPills(_ selected: TouchKeyLayoutKind) -> some View {
     pills(offering.kinds, selected: selected, title: \.title,
           identifier: { $0.identifier }) { next in
-      kind = next
-      kindPicked = true
+      previewState.selectKind(next)
     }
   }
 
@@ -124,6 +106,7 @@ struct KeyboardKeyLayoutSettingsView: View {
                       isOn: Binding(get: { hidesLanguageKey }, set: { enabled in
                         hidesLanguageKey = enabled
                         KeyboardLayoutPreference.hideLanguageKey = enabled
+                        previewState.hidesLanguage = enabled
                       }))
         .accessibilityIdentifier("keyLayoutHideLanguageSwitch")
       if kind == .twentySixKey && style.twentySixKey != .commaPeriod {
@@ -132,6 +115,7 @@ struct KeyboardKeyLayoutSettingsView: View {
                         isOn: Binding(get: { hidesPunctuationKey }, set: { enabled in
                           hidesPunctuationKey = enabled
                           KeyboardLayoutPreference.hidePunctuationKey = enabled
+                          previewState.hidesPunctuation = enabled
                         }))
           .accessibilityIdentifier("keyLayoutHidePunctuationSwitch")
       }
@@ -141,6 +125,7 @@ struct KeyboardKeyLayoutSettingsView: View {
                         isOn: Binding(get: { hidesSymbolKey }, set: { enabled in
                           hidesSymbolKey = enabled
                           KeyboardLayoutPreference.hideSymbolKey = enabled
+                          previewState.hidesSymbol = enabled
                         }))
           .accessibilityIdentifier("keyLayoutHideSymbolSwitch")
       }
@@ -243,17 +228,7 @@ struct KeyboardKeyLayoutSettingsView: View {
     hidesLanguageKey = KeyboardLayoutPreference.hideLanguageKey
     hidesPunctuationKey = KeyboardLayoutPreference.hidePunctuationKey
     hidesSymbolKey = KeyboardLayoutPreference.hideSymbolKey
-    let current = Self.currentKeyboard(in: document)
-    letterGrid = current.grid
-    if !kindPicked { kind = offering.initialKind(current: current.kind) }
-  }
-
-  /// 用户当前的中文键盘：属于哪一类、14/18 键画哪种字母格。取文档里的方案和双拼、五笔布局，读不到文档时用 App Group 镜像，与键盘页「中文键盘」一行同一个来源。
-  private static func currentKeyboard(in document: [String: Any]?) -> (kind: TouchKeyLayoutKind?, grid: LetterKeyGrid) {
-    let scheme = InputSchemePreference.current(in: document).scheme
-    let shuangpinLayout = document.map { TouchShuangpinLayoutPreference.layout(in: $0) } ?? TouchShuangpinLayoutPreference.layout
-    let wubiLayout = document.map { TouchWubiLayoutPreference.layout(in: $0) } ?? TouchWubiLayoutPreference.layout
-    return (TouchKeyLayoutKind.of(scheme, shuangpinLayout: shuangpinLayout, wubiLayout: wubiLayout),
-            LetterKeyGrid.of(scheme, shuangpinLayout: shuangpinLayout, wubiLayout: wubiLayout) ?? .fourteenKey)
+    // 键面类型、字母格和隐藏项都由共享状态按文档算；四页读同一份。
+    previewState.reload()
   }
 }

@@ -43,6 +43,9 @@ struct KeyboardSkinPreview: View {
   /// 点底行键的回调（空格、中/英、符、表情、回车、逗号、句号）；为 nil 时底行不可点。
   /// 键盘页用它让「点预览图里的空格」直接打开空格的上滑/下滑设置，与点字母键同一套。
   var onBottomKeyTap: ((TouchBottomRowLayout.Slot) -> Void)? = nil
+  /// 候选行变体也照完整键盘画：底部的家指示条和「方案名 + 回车图标」的底行都画，顶栏高度和工具栏变体一样。
+  /// 键盘页四个分段要画同一张键盘，只换顶栏，所以传 true；皮肤编辑器和 AI 皮肤按设计稿的缩略图画，保持 false。
+  var fullDeviceBottom: Bool = false
   @Environment(\.colorScheme) private var colorScheme
 
   private func color(_ value: UIColor) -> Color {
@@ -54,19 +57,21 @@ struct KeyboardSkinPreview: View {
   }
 
   var body: some View {
-    KeyboardPreviewCanvas(referenceHeight: canvasHeight) { keyboard }
+    KeyboardPreviewCanvas(referenceHeight: canvasHeight, fillsWidth: fullDeviceBottom) { keyboard }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("\(skin.title)，\(layoutTitle)完整键盘预览")
       .accessibilityIdentifier("fullKeyboardSkinPreview")
   }
 
-  /// 390 点宽时的画布高度。带工具栏和无顶栏两种变体是设计稿的键盘缩略图（390 × 292，去掉工具栏为 234），按键下方以主屏指示条区域收尾；候选行变体保持原先的 260，不带该区域。
+  /// 390 点宽时的画布高度。带工具栏和无顶栏两种变体是设计稿的键盘缩略图（390 × 292，去掉工具栏为 234），按键下方以主屏指示条区域收尾；
+  /// 候选行变体在皮肤缩略图里保持原先的 260（不带指示条区域），在键盘页（`fullDeviceBottom`）里和工具栏变体一样是 292。
   private var referenceHeight: CGFloat {
     switch topStrip {
-    case .candidates: 260 - Self.candidateStripHeight * (1 - stripScale)
-    case .toolbar: 292 - Self.toolbarStripHeight * (1 - stripScale)
     case .hidden: 234
-    case .reserved: 292 - Self.toolbarStripHeight * (1 - stripScale)
+    // 键盘页（`fullDeviceBottom`）里候选行和工具栏行一样高、一样带指示条，画布是 292；
+    // 皮肤编辑器和 AI 皮肤仍按设计稿的候选行缩略图 260 画，不带指示条那一段，比例不变。
+    case .candidates: (fullDeviceBottom ? 292 : 260) - stripHeight * (1 - stripScale)
+    case .toolbar, .reserved: 292 - stripHeight * (1 - stripScale)
     }
   }
 
@@ -75,11 +80,7 @@ struct KeyboardSkinPreview: View {
     let height: CGFloat = referenceHeight + heightAdjustment
     guard letterLayer.numberRow else { return height }
     let spacing = CGFloat(layout.rowSpacing)
-    let strip: CGFloat = switch topStrip {
-    case .candidates: Self.candidateStripHeight * stripScale + spacing
-    case .toolbar, .reserved: Self.toolbarStripHeight * stripScale + spacing
-    case .hidden: 0
-    }
+    let strip: CGFloat = stripHeight == 0 ? 0 : stripHeight * stripScale + spacing
     let padding = 7 + (drawsHomeIndicator ? Self.homeIndicatorHeight : 7)
     // 底行以上三排字母行和它们之间两道行距的高度。
     let letters = height - padding - strip - spacing - Self.bottomRowHeight
@@ -96,13 +97,24 @@ struct KeyboardSkinPreview: View {
   /// 14 键第三排两端的功能键宽度，与真实手机键盘保持一致。
   private static let letterGridEdgeWidth: CGFloat = 44
 
+  /// 这一变体顶栏的高度。键盘页四个分段要画同一张键盘，候选行和工具栏行取一样高，切分段时按键不会跟着动；
+  /// 皮肤缩略图仍按设计稿的 32。
+  private var stripHeight: CGFloat {
+    switch topStrip {
+    case .hidden: 0
+    case .toolbar, .reserved: Self.toolbarStripHeight
+    case .candidates: fullDeviceBottom ? Self.toolbarStripHeight : Self.candidateStripHeight
+    }
+  }
+
   /// 26 键字母键宽度：第 1 排 10 个字母键在按键区里均分，三排字母键都取这个宽度，与真实键盘一致（第 3 排多出的宽度变成 ⇧/Z、M/⌫ 之间的空隙，而不是把字母键加宽）。键距跟随 `layout.keySpacing`。
   private var letterKeyWidth: CGFloat { (Self.keysWidth - CGFloat(layout.keySpacing) * 9) / 10 }
 
   /// 工具栏图标和标志只随顶栏缩小、不随它放大。
   private var toolbarContentScale: CGFloat { min(1, stripScale) }
 
-  private var drawsHomeIndicator: Bool { topStrip != .candidates }
+  /// 键盘页的四个分段画同一张键盘：候选行变体也画主屏指示条，底行和另外三段一样是「方案名 + 回车图标」。
+  private var drawsHomeIndicator: Bool { fullDeviceBottom || topStrip != .candidates }
 
   private var layoutTitle: String { nineKey ? "9 键" : letterGrid?.title ?? "26 键" }
 
@@ -143,7 +155,7 @@ struct KeyboardSkinPreview: View {
       Text(nineKey ? "九键" : letterGrid?.title ?? "全拼").font(candidateHintFont)
     }
     .lineLimit(1)
-    .padding(.horizontal, 6).frame(height: Self.candidateStripHeight * stripScale)
+    .padding(.horizontal, 6).frame(height: stripHeight * stripScale)
     .background(color(skin.keyBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
   }
 

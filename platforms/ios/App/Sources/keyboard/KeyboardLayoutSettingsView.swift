@@ -2,7 +2,7 @@ import AudioToolbox
 import SwiftUI
 import UIKit
 
-/// 键盘页，对应 Android 的 `KeyboardOptionsPage`：带高度拖柄的实时预览，然后是布局（中文键盘 26 / 18 / 14 / 9 键、双拼和五笔的字母键布局、双拼键位提示、高度和间距）、按键反馈、手势、iPad 选项、恢复默认和更多（候选栏、键盘工具栏、AI 润色与回复）。
+/// 键盘页，对应 Android 的 `KeyboardOptionsPage`：上面是四页共用的键盘预览（高度用下面「键盘高度」滑块调，键盘上左右拖改键距、上下拖改行间距），然后是布局（中文键盘 26 / 18 / 14 / 9 键、双拼和五笔的字母键布局、双拼键位提示、高度和间距）、按键反馈、手势、iPad 选项、恢复默认和更多（候选栏、键盘工具栏、AI 润色与回复）。
 ///
 /// 按键反馈里的「音效」选按键音包：列表是 `msime_client_plugins` 的 `catalog` 里的按键音包（`KeySoundPackPolicy.packs`），选中时写共享偏好 `plugins.key_sound.pack` 并试听这个包的普通键声音。按键音关着时这一行置灰。
 ///
@@ -15,11 +15,9 @@ struct KeyboardLayoutSettingsView: View {
   /// 四个分段共用的预览几何，独立从搜索或深链打开时也读同一份。
   @ObservedObject private var previewState = KeyboardPreviewState.shared
 
-  @State private var skin = KeyboardTheme.current
   @State private var scheme = InputSchemePreference.scheme
   @State private var shuangpinLayout = TouchShuangpinLayoutPreference.layout
   @State private var wubiLayout = TouchWubiLayoutPreference.layout
-  @State private var hideLanguageKey = KeyboardLayoutPreference.hideLanguageKey
   @State private var tabletFullKeys = KeyboardLayoutPreference.tabletFullKeys
   @State private var tabletSplit = KeyboardLayoutPreference.tabletSplit
   /// iPhone 的「分离式键盘」（#10224），App Group `keyboard.phone.landscapeSplit`。
@@ -49,7 +47,6 @@ struct KeyboardLayoutSettingsView: View {
   @State private var quanpinShift = KeyboardLayoutPreference.quanpinShift
   @State private var preciseNineKey = false
   /// 「按键布局」里的顶部数字行决定手机键盘有几排，高度百分比按它算（`heightPercent`）。
-  @State private var keyLayoutStyle = TouchKeyLayoutStyle.mirrored
   @State private var saveFailed = false
   /// 点预览图字母键后要编辑上下滑动作的字母；非 nil 时弹出设置 Sheet。
   @State private var editingLetter: LetterSwipeSheetTarget? = nil
@@ -99,7 +96,7 @@ struct KeyboardLayoutSettingsView: View {
     // 目录要读每个包的清单，放到主线程之外；页面消失时任务随之取消。
     .task { keySoundPacks = await Task.detached(priority: .userInitiated) { Self.installedKeySoundPacks() }.value }
     // 点预览图字母键 → 底部弹出该键的上滑/下滑设置；关闭时重算徽标，预览图立即反映刚才改的动作。
-    .sheet(item: $editingLetter, onDismiss: refreshLetterSwipeBadges) { target in
+    .sheet(item: $editingLetter, onDismiss: { previewState.refreshBadges() }) { target in
       LetterSwipeKeyEditorSheet(letter: target.letter)
     }
     .sheet(item: $editingBottomKey, onDismiss: { bottomSwipeRevision &+= 1 }) { key in
@@ -115,69 +112,20 @@ struct KeyboardLayoutSettingsView: View {
   }
   /// 键盘上有没有 iPad 的数字行：九键、14 键和 18 键都不画它。
   private var drawsNumberRow: Bool { !nineKey && letterGrid == nil }
-  /// 手机键盘上有没有「按键布局」的顶部数字行：26 键、14 键和 18 键画，九键、笔画、手写、假名和大千不画。
-  private var drawsPhoneNumberRow: Bool {
-    keyLayoutStyle.numberRow && !nineKey && scheme != .japaneseNineKey && scheme != .handwriting
-      && !scheme.isStroke && !scheme.isZhuyin
-  }
-  /// 预览画的键面：用户当前的中文键盘属于哪一类（`KeyboardPreviewFace`），九键一族连同笔画都画九宫格外框，与键盘和 Android、鸿蒙的「键盘」页一致。
-  private var previewFace: KeyboardPreviewFace {
-    KeyboardPreviewFace(scheme, shuangpinLayout: shuangpinLayout, wubiLayout: wubiLayout)
-  }
-  /// 预览按的「按键布局」：当前方案读样式时（`KeyboardPreviewFace.styled`）用用户在这一类里选的样式，笔画因此和拼音九键一样画九键样式（含右侧大回车）；日文罗马字、韩文等不读这几项样式的方案画标准底行，「符」与「123」互换照旧，与键盘一致；顶部数字行只在键盘上真会画时画（`drawsPhoneNumberRow`）。
-  private var previewKeyLayout: TouchKeyLayoutStyle {
-    var style = previewFace.styled ? keyLayoutStyle : TouchKeyLayoutStyle(symbolFirst: keyLayoutStyle.symbolFirst)
-    style.numberRow = drawsPhoneNumberRow
-    return style
-  }
 
+  /// 四页统一的预览：键盘形态、样式、隐藏项和字母键徽标都由 `KeyboardPreviewState` 给，
+  /// 这一页只补上自己的交互（点字母键、点底行键进编辑页）。四个分段因此画的是同一张键盘。
   private var preview: some View {
-    let face = previewFace
-    return KeyboardPreviewPane(
-      state: previewState, skin: skin, nineKey: face.nineKey, letterGrid: face.letterGrid,
-      keyLayout: previewKeyLayout,
+    KeyboardPreviewPane(
+      state: previewState,
       topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
-      hidesLanguage: hideLanguageKey,
-      hidesPunctuation: KeyboardLayoutPreference.hidePunctuationKey,
-      hidesSymbol: KeyboardLayoutPreference.hideSymbolKey,
-      nineKeyZero: face.nineKeyZero,
-      letterBadges: letterSwipeBadges,
       onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,
-      onBottomKeyTap: { editingBottomKey = $0 },
-      heightPercentText: heightPercent)
+      onBottomKeyTap: { editingBottomKey = $0 })
   }
 
   /// 能点预览图的字母键进编辑页：停在 26 键，且滑动或长按选项至少一个开着——
   /// 滑动总开关关掉但长按选项开着时也要能点，否则逐键长按清单就没有入口。
   private var letterSwipeEditable: Bool { (swipeSymbols || letterHold) && letterGrid == nil && !nineKey }
-
-  /// 每个被单独改过上下滑动作的字母键 → 徽标文本；没改过的键不标，预览图保持干净。
-  /// 徽标只写动作短名（如「粘贴」），不带「下滑·」前缀；角标动作用真实符号代替。
-  /// 存成 `@State` 而不是计算属性：值读自 UserDefaults，SwiftUI 不会因它变化重渲染，得在改完动作后（Sheet 关闭）手动重算一次。
-  @State private var letterSwipeBadges: [String: String] = [:]
-
-  /// 重读所有字母键的上下滑动作，重算预览图徽标。
-  private func refreshLetterSwipeBadges() {
-    var badges: [String: String] = [:]
-    for letter in LetterSwipePreference.letters {
-      let up = LetterSwipePreference.stored(letter: letter, direction: .up)
-      let down = LetterSwipePreference.stored(letter: letter, direction: .down)
-      // 上下滑都可能配；有多个时用空格隔开，先上后下。
-      var parts: [String] = []
-      if let up { parts.append(badgeAction(up, letter: letter)) }
-      if let down { parts.append(badgeAction(down, letter: letter)) }
-      if !parts.isEmpty { badges[letter] = parts.joined(separator: " ") }
-    }
-    letterSwipeBadges = badges
-  }
-
-  /// 徽标里的动作短名：角标动作直接写符号，其余写动作短名（如「复制」）；自定义文本直接写文本内容本身（用户常用它上屏符号），不写「文本」。
-  private func badgeAction(_ binding: LetterSwipeBinding, letter: String) -> String {
-    if binding.action == .text, !binding.trimmedText.isEmpty {
-      return binding.trimmedText
-    }
-    return binding.action.shortTitle(symbol: LetterHintSymbols.hint(for: letter))
-  }
 
   // MARK: - 分组
 
@@ -613,7 +561,7 @@ struct KeyboardLayoutSettingsView: View {
     let tablet = UIDevice.current.userInterfaceIdiom == .pad
     let keyBlock = KeyboardHeightPercent.portraitKeyBlockHeight(
       tablet: tablet, numberRow: tablet && tabletFullKeys && drawsNumberRow, rowSpacing: CGFloat(previewState.rowSpacing),
-      phoneNumberRow: !tablet && drawsPhoneNumberRow)
+      phoneNumberRow: !tablet && previewState.drawsPhoneNumberRow)
     return "\(KeyboardHeightPercent.percent(adjustment: CGFloat(adjustment), keyBlock: keyBlock))%"
   }
 
@@ -621,6 +569,8 @@ struct KeyboardLayoutSettingsView: View {
   private func selectScheme(_ next: ChineseInputScheme) {
     guard next != scheme else { return }
     saveFailed = !InputSchemePreference.select(next)
+    // 换了键盘，预览要画这个方案对应的那一类，而不是「布局样式」里点过的那一类。
+    previewState.resetKindToCurrent()
     readPreferences()
   }
 
@@ -739,8 +689,6 @@ struct KeyboardLayoutSettingsView: View {
     previewState.height = KeyboardLayoutPreference.heightAdjustment
     previewState.keySpacing = KeyboardLayoutPreference.keySpacing
     previewState.rowSpacing = KeyboardLayoutPreference.rowSpacing
-    skin = KeyboardTheme.reload(preferences)
-    hideLanguageKey = KeyboardLayoutPreference.hideLanguageKey
     tabletFullKeys = KeyboardLayoutPreference.tabletFullKeys
     tabletSplit = KeyboardLayoutPreference.tabletSplit
     phoneSplit = KeyboardLayoutPreference.phoneLandscapeSplit
@@ -774,8 +722,8 @@ struct KeyboardLayoutSettingsView: View {
     KeyboardLayoutPreference.quanpinShift = quanpinShift
     nineKeyFlickThreshold = KeyboardLayoutPreference.nineKeyFlickThreshold
     TouchKeyLayoutStyle.mirror(preferences)
-    keyLayoutStyle = TouchKeyLayoutStyle.mirrored
-    refreshLetterSwipeBadges()
+    // 键面类型、字母格、隐藏项和字母键徽标都由共享状态按文档算；四页读同一份。
+    previewState.reload()
   }
 }
 

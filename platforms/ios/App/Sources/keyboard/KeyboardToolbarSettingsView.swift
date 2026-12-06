@@ -15,7 +15,6 @@ struct KeyboardToolbarSettingsView: View {
   @State private var phrases = TouchToolbarLocalPreference.phrases
   @State private var scheme = TouchToolbarLocalPreference.scheme
   @State private var hidden = TouchToolbarLocalPreference.hidden
-  @State private var skin = KeyboardTheme.current
   /// 预览画的字母层底行，同时决定工具栏上有没有 符：26 键「长空格」把 符 从底行挪到工具栏。
   @State private var keyLayout = TouchKeyLayoutStyle.mirrored
   /// 「候选栏大小」：工具栏和候选栏共用一行，预览里的工具栏跟着它变矮或变高（#10137）。在「候选栏」页设置。
@@ -95,9 +94,10 @@ struct KeyboardToolbarSettingsView: View {
   private var rowHidden: Bool { previewItems == nil }
 
   /// 四页统一的键盘预览，顶栏按本页当前开关算：写偏好后 `reload` 会同步共享工具栏项。
+  /// 键盘本身由共享状态给，和另外三个分段画的是同一张。
   private var preview: some View {
     KeyboardPreviewPane(
-      state: previewState, skin: skin, nineKey: false, letterGrid: nil, keyLayout: keyLayout,
+      state: previewState,
       topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
       identifier: "keyboardToolbarPreview")
   }
@@ -139,7 +139,6 @@ struct KeyboardToolbarSettingsView: View {
     hidden = TouchToolbarLocalPreference.hidden
     keyLayout = TouchKeyLayoutStyle.mirrored
     let preferences = MetasequoiaInputSessionBridge.loadSharedPreferences()
-    skin = KeyboardTheme.reload(preferences)
     barScale = CandidateFontPreference.barScale(in: preferences)
     guard let preferences else { return }
     toolbar = TouchToolbarPreference(in: preferences)

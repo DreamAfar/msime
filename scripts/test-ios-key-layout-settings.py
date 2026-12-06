@@ -60,10 +60,13 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("identifier: { $0.identifier })", picker)
         # 切胶囊只换预览和样式选项，不写偏好。
         self.assertNotIn("save(", picker)
-        self.assertIn("kind = next", picker)
-        self.assertIn("kindPicked = true", picker)
-        self.assertIn("initialKind(current: current.kind)", self.source)
-        self.assertIn("if !kindPicked { kind = offering.initialKind(current: current.kind) }", self.source)
+        self.assertIn("previewState.selectKind(next)", picker)
+        # 类型放在共享状态里，四个分段一起换；初始值按当前键盘那一类，用户点过就不再拨回。
+        state = (KEYBOARD.parent / "app/KeyboardPreviewState.swift").read_text()
+        self.assertIn("TouchKeyLayoutOffering.edition.initialKind(", state)
+        self.assertIn("if !kindPicked {", state)
+        self.assertIn("func selectKind(", state)
+        self.assertIn("previewState.selectKind(next)", self.source)
 
     def test_style_card_holds_the_kind_and_style_pills_and_the_current_styles_note(self):
         card = member(self.source, "  private func styleCard(")
@@ -132,8 +135,8 @@ class KeyLayoutSettingsContract(unittest.TestCase):
         self.assertIn("KeyboardLayoutPreference.hideSymbolKey = enabled", toggle)
         self.assertIn('.accessibilityIdentifier("keyLayoutHideSymbolSwitch")', toggle)
         self.assertEqual(self.source.count("TouchKeyLayoutOffering.hideSymbolTitle"), 1, "one toggle, 26-key cards with 符")
-        # 预览和读偏好都跟着这个开关走（预览头把 hidesSymbol 交给共用的键盘预览）。
-        self.assertIn("hidesSymbol: hidesSymbolKey", self.source)
+        # 预览和读偏好都跟着这个开关走：页面把新值同时写进共享状态，预览头把它交给共用的键盘预览。
+        self.assertIn("previewState.hidesSymbol = enabled", self.source)
         self.assertIn("hidesSymbolKey = KeyboardLayoutPreference.hideSymbolKey", self.source)
 
     def test_number_pad_group_uses_the_same_pills_below_the_style_card(self):
@@ -233,9 +236,10 @@ class LetterSwipePreviewContract(unittest.TestCase):
 
     def test_preview_keys_tap_opens_the_editor_sheet(self):
         # 预览图把每键徽标和点击回调交给 KeyboardSkinPreview，点字母键设一个编辑目标。
-        self.assertIn("letterBadges: letterSwipeBadges,", self.source)
         self.assertIn("onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,", self.source)
-        self.assertIn(".sheet(item: $editingLetter, onDismiss: refreshLetterSwipeBadges)", self.source)
+        pane = PANE.read_text()
+        self.assertIn("letterBadges: state.letterBadges,", pane)
+        self.assertIn(".sheet(item: $editingLetter, onDismiss: { previewState.refreshBadges() })", self.source)
         self.assertIn("LetterSwipeKeyEditorSheet(letter: target.letter)", self.source)
         self.assertIn("private struct LetterSwipeSheetTarget: Identifiable", self.source)
         self.assertIn("private struct LetterSwipeKeyEditorSheet: View", self.source)
@@ -244,7 +248,7 @@ class LetterSwipePreviewContract(unittest.TestCase):
         # 预览图的底行也能点：空格、中/英、符、表情、回车、逗号、句号各打开自己那一行；
         # 123、地球和 0 不是可配的底行键，点了不响应。预览图报的是底行槽位，
         # 槽位到可配按键的映射在共用预览头里，四页点同一套键都进同一个编辑页。
-        self.assertIn("onBottomKeyTap: { editingBottomKey = $0 },", self.source)
+        self.assertIn("onBottomKeyTap: { editingBottomKey = $0 })", self.source)
         self.assertIn("BottomKeySwipeEditorSheet(key: key)", self.source)
         mapping = member(PANE.read_text(), "  private func bottomSwipeKey(for slot: TouchBottomRowLayout.Slot)")
         for slot, key in [("space", "space"), ("language", "language"), ("symbols", "symbols"),
@@ -267,22 +271,25 @@ class LetterSwipePreviewContract(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("letterHoldSaveOptions")', self.source)
 
     def test_badges_only_mark_customised_keys(self):
-        # 徽标存成 @State，值在改完动作后（Sheet 关闭）由 refreshLetterSwipeBadges 重算，预览图立即刷新。
-        self.assertIn("@State private var letterSwipeBadges: [String: String] = [:]", self.source)
-        refresh = member(self.source, "  private func refreshLetterSwipeBadges() {")
+        # 徽标存在共享状态里，值在改完动作后（Sheet 关闭）由 refreshBadges 重算，四页的预览图立即刷新。
+        state = (KEYBOARD.parent / "app/KeyboardPreviewState.swift").read_text()
+        self.assertIn("@Published var letterBadges: [String: String] = [:]", state)
+        refresh = member(state, "  func refreshBadges() {")
         # 只从「单独存过」的配置取，没改过的键不标。
-        self.assertIn("LetterSwipePreference.stored(letter: letter, direction: .up)", refresh)
-        self.assertIn("LetterSwipePreference.stored(letter: letter, direction: .down)", refresh)
-        self.assertIn("letterSwipeBadges = badges", refresh)
+        self.assertIn("for direction in [KeyboardLayoutPreference.SwipeDirection.up, .down]", refresh)
+        self.assertIn("LetterSwipePreference.stored(letter: letter, direction: direction)", refresh)
+        self.assertIn("letterBadges = badges", refresh)
         # Sheet 关闭时重算，预览图立即反映刚才改的动作。
-        self.assertIn("onDismiss: refreshLetterSwipeBadges", self.source)
+        self.assertIn("onDismiss: { previewState.refreshBadges() }", self.source)
 
     def test_preview_draws_no_shuangpin_hints(self):
         # 预览图不画双拼键位提示：那是「双拼键位提示」开关自己的预览职责，避免和动作徽标抢空间。
         # 只钉预览组件传给 KeyboardSkinPreview 的那一段，不含双拼提示相关参数。
         preview = member(self.source, "  private var preview: some View {")
         self.assertNotIn("shuangpin", preview.lower())
-        self.assertIn("letterBadges: letterSwipeBadges", preview)
+        # 四个分段画同一张键盘：形态、样式、隐藏项和徽标都由共享状态给，这一页只传交互。
+        self.assertIn("state: previewState,", preview)
+        self.assertIn("onLetterTap:", preview)
 
     def test_swipe_direction_offers_up_down_and_both(self):
         # 「滑动方向」三个选项：上滑、下滑、上滑+下滑（.both）；说明整合了点预览图设动作的提示。
@@ -365,6 +372,54 @@ class NineKeyFlickKeyboardContract(unittest.TestCase):
         self.assertIn("nineKeyFlickThreshold = CGFloat(KeyboardLayoutPreference.nineKeyFlickThreshold)", self.source)
         self.assertNotIn("NineKeySwipeDigits.mirror(", self.source)
 
+
+
+class SharedPreviewContract(unittest.TestCase):
+    """键盘页四个分段画同一张键盘：形态、样式、隐藏项和字母键徽标都由 `KeyboardPreviewState` 给，
+    页面只能传顶栏和交互。唯一的不同是候选栏那一段的顶栏画候选词行，其余三段画工具栏图标。
+    四页一样大、按键一样，切分段时预览不会跳。"""
+
+    def setUp(self):
+        self.pane = PANE.read_text()
+
+    def test_the_pane_takes_only_the_strip_and_interactions(self):
+        # 形态类参数一旦回到预览头，各页又能各画各的；这里钉住它只收顶栏、点键回调和描边。
+        declaration = self.pane[:self.pane.index("var body: some View {")]
+        self.assertIn("@ObservedObject var state: KeyboardPreviewState", declaration)
+        self.assertIn("let topStrip: KeyboardPreviewTopStrip", declaration)
+        for gone in ("var skin:", "var nineKey:", "var letterGrid:", "var keyLayout:",
+                     "var hidesLanguage", "var hidesPunctuation", "var hidesSymbol",
+                     "var letterBadges:", "var candidateFontSize:", "var nineKeyZero"):
+            self.assertNotIn(gone, declaration, gone)
+
+    def test_every_tab_reads_the_shared_state_and_only_swaps_the_strip(self):
+        for name in ("KeyboardLayoutSettingsView", "KeyboardKeyLayoutSettingsView", "KeyboardToolbarSettingsView"):
+            page = (KEYBOARD / f"{name}.swift").read_text()
+            self.assertIn("state: previewState,", page, name)
+            self.assertIn("previewState.toolbarItems.map { .toolbar($0) } ?? .reserved", page, name)
+        tabs = (KEYBOARD / "KeyboardSettingsTabsView.swift").read_text()
+        self.assertIn("state: previewState, topStrip: .candidates,", tabs)
+
+    def test_candidate_strip_matches_the_toolbar_and_keeps_the_device_bottom(self):
+        # 候选行变体在键盘页也画主屏指示条和「方案名 + 回车图标」的底行，顶栏和工具栏行一样高；
+        # 皮肤缩略图仍按设计稿的 32 和「空格 / 换行」，不传 `fullDeviceBottom` 就不变。
+        skin = SKIN.read_text()
+        self.assertIn("private var drawsHomeIndicator: Bool { fullDeviceBottom || topStrip != .candidates }", skin)
+        self.assertIn("case .candidates: fullDeviceBottom ? Self.toolbarStripHeight : Self.candidateStripHeight", skin)
+        self.assertIn("fillsWidth: fullDeviceBottom", skin)
+        self.assertIn("fullDeviceBottom: true", self.pane)
+
+    def test_keyboard_page_hides_the_tab_bar(self):
+        # 键盘页是二级页：进来就收起底部标签栏，把纵向空间让给预览和表单，返回时系统恢复。
+        tabs = (KEYBOARD / "KeyboardSettingsTabsView.swift").read_text()
+        self.assertIn(".toolbar(.hidden, for: .tabBar)", tabs)
+
+    def test_canvas_sizes_by_width_so_all_four_pages_are_equally_wide(self):
+        # 纵向空间在四页不一样，交给 aspectRatio 会让同一张键盘在四页宽窄不同；键盘页按宽度定大小。
+        canvas = (KEYBOARD / "KeyboardPreviewCanvas.swift").read_text()
+        self.assertIn("WidthDrivenRatioLayout", canvas)
+        self.assertIn("let width = proposal.width ?? 390", canvas)
+        self.assertIn("CGSize(width: width, height: width / ratio)", canvas)
 
 
 if __name__ == "__main__":
