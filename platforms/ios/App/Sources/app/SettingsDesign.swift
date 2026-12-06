@@ -108,7 +108,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     case .phrases: CommonPhrasesSettingsView()
     case .dictionary: DictionarySettingsView()
     case .plugins: PluginsSettingsView(searchAnchor: searchAnchor)
-    case .layout: KeyboardLayoutSettingsView()
+    case .layout: KeyboardSettingsTabsView(searchAnchor: searchAnchor)
     case .voice: VoiceSettingsView()
     case .handwriting: HandwritingSettingsView()
     case .developer: DeveloperOptionsView()

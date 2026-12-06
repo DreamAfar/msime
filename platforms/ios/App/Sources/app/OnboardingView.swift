@@ -8,7 +8,7 @@ struct KeyboardSettingsView: View {
           NavigationLink(destination: InputSettingsView()) {
             Label("输入设置", systemImage: "slider.horizontal.3")
           }.accessibilityIdentifier("inputSettingsLink")
-          NavigationLink(destination: KeyboardLayoutSettingsView()) {
+          NavigationLink(destination: KeyboardSettingsTabsView()) {
             Label("键盘布局", systemImage: "rectangle.3.group")
           }.accessibilityIdentifier("keyboardLayoutLink")
           NavigationLink(destination: SkinSettingsView()) {

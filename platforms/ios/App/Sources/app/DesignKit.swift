@@ -1231,3 +1231,22 @@ extension View {
       .listRowSeparatorTint(MetasequoiaTheme.hair)
   }
 }
+
+/// 嵌入键盘分段容器时只保留正文：标题和画布底色由容器统一给，
+/// 独立从搜索或深链打开时仍延续原来的页面外观。放在 DesignKit 是因为
+/// 候选栏页也用它，而单测目标单独编译那一页时不会把键盘目录下的文件带进来。
+struct KeyboardPageChrome: ViewModifier {
+  let embedded: Bool
+  let title: String
+
+  func body(content: Content) -> some View {
+    if embedded {
+      content
+    } else {
+      content
+        .designCanvasBackground()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+  }
+}

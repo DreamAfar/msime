@@ -192,8 +192,8 @@ final class OnboardingUITests: XCTestCase {
     func openLayout() -> XCUIElement {
       reachSettingsLink("keyboardLayoutLink", in: app)
       settingsEntry("keyboardLayoutLink", in: app).tap()
-      // 「隐藏中/英键」已迁到「按键布局」子页，先点进去再找开关。
-      settingsEntry("keyLayoutSettingsLink", in: app).tap()
+      // 「隐藏中/英键」在「布局样式」分段里，先切过去再找开关。
+      app.buttons["keyboardTab_keyLayout"].tap()
       let toggle = app.switches["keyLayoutHideLanguageSwitch"]
       revealBelowKeyboardPreview(toggle, in: app)
       XCTAssertTrue(toggle.waitForExistence(timeout: 5))
@@ -2402,20 +2402,18 @@ final class OnboardingUITests: XCTestCase {
   }
 
   @MainActor
-  func testKeyboardCandidateAndToolbarPagesExposeControls() {
+  func testKeyboardCandidateAndToolbarTabsExposeControls() {
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-hasCompletedOnboarding", "YES"]
     app.launch()
     app.buttons["keyboardLayoutLink"].tap()
-    tapRevealed("candidateOptionsSettingsLink", in: app)
-    expectNativePage("候选栏", in: app)
+    app.buttons["keyboardTab_candidate"].tap()
+    XCTAssertTrue(app.buttons["keyboardTab_candidate"].isSelected)
     XCTAssertTrue(app.descendants(matching: .any)["candidateFontFamily"].firstMatch.exists)
-    returnFromNativePage(to: "键盘", in: app)
-    tapRevealed("keyboardToolbarSettingsLink", in: app)
-    expectNativePage("键盘工具栏", in: app)
+    app.buttons["keyboardTab_toolbar"].tap()
+    XCTAssertTrue(app.buttons["keyboardTab_toolbar"].isSelected)
     XCTAssertTrue(app.descendants(matching: .any)["keyboardToolbarPreview"].firstMatch.exists)
-    returnFromNativePage(to: "键盘", in: app)
     returnFromNativePage(to: "水杉输入法", in: app)
   }
 

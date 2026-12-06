@@ -4,6 +4,11 @@ import SwiftUI
 ///
 /// 与 Android 一样，显示方式以及常用语 / 输入方式两个开关属于本设备自己（`TouchToolbarLocalPreference`）；其他开关是共享的 `touch_toolbar`。
 struct KeyboardToolbarSettingsView: View {
+  /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
+  var embedded = false
+  /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
+  var tabBar: AnyView?
+
   @State private var toolbar = TouchToolbarPreference()
   @State private var phrases = TouchToolbarLocalPreference.phrases
   @State private var scheme = TouchToolbarLocalPreference.scheme
@@ -46,34 +51,36 @@ struct KeyboardToolbarSettingsView: View {
   ]
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 28) {
-        preview
-        DesignGroup(title: "显示", footer: rowHidden ? "工具栏内容已隐藏；iOS 保留顶栏高度，候选栏会在输入时使用这一行。" : nil) {
-          DesignSelectRow(title: "显示方式", options: Self.displayModes,
-                          selection: Binding(get: { hidden }, set: { enabled in
-                            TouchToolbarLocalPreference.hidden = enabled
-                            hidden = enabled
-                          }),
-                          sheetTitle: "显示方式", identifier: "appToolbarDisplayMode")
-        }
-        DesignGroup(title: "按钮", footer: saveFailed ? SettingsSaveFailure.message : nil) {
-          ForEach(Array(Self.rows.enumerated()), id: \.element.name) { index, row in
-            if index > 0 { DesignDivider() }
-            DesignToggleRow(title: row.title, isOn: binding(row.source))
-              .accessibilityIdentifier("appToolbar_\(row.name)")
+    VStack(spacing: 0) {
+      preview
+      if let tabBar { tabBar }
+      ScrollView {
+        VStack(spacing: 28) {
+          DesignGroup(title: "显示", footer: rowHidden ? "工具栏内容已隐藏；iOS 保留顶栏高度，候选栏会在输入时使用这一行。" : nil) {
+            DesignSelectRow(title: "显示方式", options: Self.displayModes,
+                            selection: Binding(get: { hidden }, set: { enabled in
+                              TouchToolbarLocalPreference.hidden = enabled
+                              hidden = enabled
+                            }),
+                            sheetTitle: "显示方式", identifier: "appToolbarDisplayMode")
           }
+          DesignGroup(title: "按钮", footer: saveFailed ? SettingsSaveFailure.message : nil) {
+            ForEach(Array(Self.rows.enumerated()), id: \.element.name) { index, row in
+              if index > 0 { DesignDivider() }
+              DesignToggleRow(title: row.title, isOn: binding(row.source))
+                .accessibilityIdentifier("appToolbar_\(row.name)")
+            }
+          }
+          // 工具栏隐藏时它的按钮都不显示，所以开关暂不可用，与 Android 把它们置灰一致。
+          .disabled(hidden)
+          .opacity(hidden ? 0.5 : 1)
         }
-        // 工具栏隐藏时它的按钮都不显示，所以开关暂不可用，与 Android 把它们置灰一致。
-        .disabled(hidden)
-        .opacity(hidden ? 0.5 : 1)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 32)
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 16)
-      .padding(.bottom, 32)
     }
-    .designCanvasBackground()
-    .navigationTitle("键盘工具栏").navigationBarTitleDisplayMode(.inline)
+    .modifier(KeyboardPageChrome(embedded: embedded, title: "键盘工具栏"))
     .reloadOnAppearAndActive(reload)
   }
 

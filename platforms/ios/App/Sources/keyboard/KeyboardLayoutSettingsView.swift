@@ -8,6 +8,11 @@ import UIKit
 ///
 /// 设计稿里的按键弹出预览没有做：键盘本身不支持。手势里的滑动输入符号、显示字母键角标、显示下滑动作提示和长按空格语音输入与 Android 一样是本机开关（`KeyboardLayoutPreference.swipeSymbols`、`letterCornerHints`、`letterSwipeHint`、`spaceVoice`），默认开；九键 flick 阈值写共享偏好 `touch_nine_key_flick_threshold`，三端使用同一范围和默认值。长按空格语音另在语音输入页有同一个开关；iOS 工具栏不放语音按钮，不读写 `touch_voice_shortcut`。这里每次只保存用户刚动的那一项几何尺寸，见 `save(_:)`。
 struct KeyboardLayoutSettingsView: View {
+  /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
+  var embedded = false
+  /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
+  var tabBar: AnyView?
+
   @State private var keySpacing = KeyboardLayoutPreference.keySpacing
   @State private var rowSpacing = KeyboardLayoutPreference.rowSpacing
   @State private var height = KeyboardLayoutPreference.heightAdjustment
@@ -77,6 +82,7 @@ struct KeyboardLayoutSettingsView: View {
   var body: some View {
     VStack(spacing: 0) {
       preview
+      if let tabBar { tabBar }
       ScrollView {
         VStack(spacing: 28) {
           layoutGroup
@@ -94,9 +100,7 @@ struct KeyboardLayoutSettingsView: View {
         .padding(.bottom, 32)
       }
     }
-    .designCanvasBackground()
-    .tint(MetasequoiaTheme.accent)
-    .navigationTitle("键盘").navigationBarTitleDisplayMode(.inline)
+    .modifier(KeyboardPageChrome(embedded: embedded, title: "键盘"))
     // 这一页停在后台时，用户可能在键盘里改了高度或间距；回到前台重新读一遍文档，页面上才不会留着旧值。
     .reloadOnAppearAndActive(readPreferences)
     // 目录要读每个包的清单，放到主线程之外；页面消失时任务随之取消。
@@ -302,8 +306,8 @@ struct KeyboardLayoutSettingsView: View {
           sheetTitle: "五笔键盘", identifier: "wubiKeyboardPicker",
           onSelect: selectWubiLayout)
       }
-      // 本版本一组都不提供时（`TouchKeyLayoutOffering.offersAnyGroup`）不列这一行，免得点进去是空页。
-      if TouchKeyLayoutOffering.edition.offersAnyGroup {
+      // 嵌入分段容器时按键布局已是同级分段；本版本一组都不提供时也不列，免得点进去是空页。
+      if !embedded && TouchKeyLayoutOffering.edition.offersAnyGroup {
         DesignDivider()
         NavigationLink(destination: KeyboardKeyLayoutSettingsView()) {
           DesignNavRowLabel(title: "按键布局", info: TouchKeyLayoutOffering.entrySubtitle)
@@ -647,18 +651,21 @@ struct KeyboardLayoutSettingsView: View {
 
   private var moreGroup: some View {
     DesignGroup(title: "更多") {
-      NavigationLink(destination: CandidateOptionsSettingsView()) {
-        DesignNavRowLabel(title: "候选栏", info: "字号、字体、预编辑和候选内容")
+      // 嵌入分段容器时，候选栏和工具栏已经是同级分段，不再重复列两条跳转。
+      if !embedded {
+        NavigationLink(destination: CandidateOptionsSettingsView()) {
+          DesignNavRowLabel(title: "候选栏", info: "字号、字体、预编辑和候选内容")
+        }
+        .buttonStyle(PressFillButtonStyle())
+        .accessibilityIdentifier("candidateOptionsSettingsLink")
+        DesignDivider()
+        NavigationLink(destination: KeyboardToolbarSettingsView()) {
+          DesignNavRowLabel(title: "键盘工具栏", info: "键盘顶部显示哪些按钮")
+        }
+        .buttonStyle(PressFillButtonStyle())
+        .accessibilityIdentifier("keyboardToolbarSettingsLink")
+        DesignDivider()
       }
-      .buttonStyle(PressFillButtonStyle())
-      .accessibilityIdentifier("candidateOptionsSettingsLink")
-      DesignDivider()
-      NavigationLink(destination: KeyboardToolbarSettingsView()) {
-        DesignNavRowLabel(title: "键盘工具栏", info: "键盘顶部显示哪些按钮")
-      }
-      .buttonStyle(PressFillButtonStyle())
-      .accessibilityIdentifier("keyboardToolbarSettingsLink")
-      DesignDivider()
       NavigationLink(destination: ServiceSettingsView(kind: .ai)) {
         DesignNavRowLabel(title: "AI 润色与回复", info: "端点、模型、凭据和提示词")
       }

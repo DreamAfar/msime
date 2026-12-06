@@ -4,6 +4,11 @@ import SwiftUI
 ///
 /// 自上而下：键盘类型分段控件（`TouchKeyLayoutKind`，只有一类时不画）、这一类键盘的整块预览、样式胶囊按钮、当前样式的说明（没有副作用的样式不画这一行），说明之后是开关：26 键分段先是「符」与「123」互换，每个分段都有「中/英键放在空格左边」，9 键分段再接「九键左侧符号」导航行（右侧是当前表的摘要）；样式卡片下面是「数字键盘」一组，选项是同一套等宽胶囊、说明在胶囊下方、再下面是「数字键盘左侧符号」导航行，不画预览，本版本提供任一类键面时都列出；最下面单独一组是顶部数字行开关。两张符号表的编辑页是 `NineKeySidebarEditorView`。分段默认停在用户当前在用的中文键盘那一类；切分段只换预览和样式按钮，不写偏好。本版本不提供的键面类型不列进分段，既没有中文 26 键也没有 14/18 键时不列顶部数字行开关（`TouchKeyLayoutOffering`）。改动只写刚选的那一项，键盘下次出现或重载文档时当场换上，不打断正在组的字。
 struct KeyboardKeyLayoutSettingsView: View {
+  /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
+  var embedded = false
+  /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
+  var tabBar: AnyView?
+
   @State private var style = TouchKeyLayoutStyle.mirrored
   @State private var saveFailed = false
   /// 分段控件停在哪一类；本版本一类都不列时为 nil。
@@ -21,7 +26,10 @@ struct KeyboardKeyLayoutSettingsView: View {
   /// 本版本提供哪几类键面，决定分段列哪几类和要不要数字行开关。
   private let offering = TouchKeyLayoutOffering.edition
 
-  init() {
+  init(embedded: Bool = false, tabBar: AnyView? = nil) {
+    // 自定义 init 会盖掉成员构造式，分段容器传的两个参数要显式收进来。
+    self.embedded = embedded
+    self.tabBar = tabBar
     // 先按 App Group 镜像定下分段，页面第一帧就停在对的那一类；出现时再按文档校正（`readPreferences`）。
     let current = Self.currentKeyboard(in: nil)
     _kind = State(initialValue: TouchKeyLayoutOffering.edition.initialKind(current: current.kind))
@@ -29,36 +37,44 @@ struct KeyboardKeyLayoutSettingsView: View {
   }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 28) {
-        if let kind {
-          VStack(spacing: 16) {
-            if offering.kinds.count > 1 { kindPicker(kind) }
-            styleCard(kind)
-          }
-        }
-        if offering.offersAnyGroup { numberPadGroup }
-        if offering.numberRow {
-          DesignGroup(footer: saveFailed ? SettingsSaveFailure.message : nil) {
-            DesignToggleRow(title: "顶部数字行", info: TouchKeyLayoutOffering.numberRowSubtitle,
-                            isOn: Binding(get: { style.numberRow }, set: { save(TouchKeyLayoutStyle.save(numberRow: $0)) }))
-              .accessibilityIdentifier("keyLayoutNumberRowToggle")
-          }
-        } else if saveFailed {
-          // 没有数字行开关时，保存失败的提示单独放在样式卡片下面。
-          Text(SettingsSaveFailure.message).designSubtext()
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    VStack(spacing: 0) {
+      // 预览提到分段上方，仍由本页的样式状态驱动：点胶囊、切键型时预览当场更新。
+      if let kind {
+        KeyLayoutKeyboardPreview(kind: kind, style: style, letterGrid: letterGrid,
+                                 language: !hidesLanguageKey, hidePunctuation: hidesPunctuationKey,
+                                 hideSymbol: hidesSymbolKey)
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
-      .padding(.bottom, 32)
+      if let tabBar { tabBar }
+      ScrollView {
+        VStack(spacing: 28) {
+          if let kind {
+            VStack(spacing: 16) {
+              if offering.kinds.count > 1 { kindPicker(kind) }
+              styleCard(kind)
+            }
+          }
+          if offering.offersAnyGroup { numberPadGroup }
+          if offering.numberRow {
+            DesignGroup(footer: saveFailed ? SettingsSaveFailure.message : nil) {
+              DesignToggleRow(title: "顶部数字行", info: TouchKeyLayoutOffering.numberRowSubtitle,
+                              isOn: Binding(get: { style.numberRow }, set: { save(TouchKeyLayoutStyle.save(numberRow: $0)) }))
+                .accessibilityIdentifier("keyLayoutNumberRowToggle")
+            }
+          } else if saveFailed {
+            // 没有数字行开关时，保存失败的提示单独放在样式卡片下面。
+            Text(SettingsSaveFailure.message).designSubtext()
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.horizontal, 20)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 32)
+      }
     }
-    .designCanvasBackground()
-    .tint(MetasequoiaTheme.accent)
-    .navigationTitle("按键布局").navigationBarTitleDisplayMode(.inline)
+    .modifier(KeyboardPageChrome(embedded: embedded, title: "按键布局"))
     .reloadOnAppearAndActive(readPreferences)
   }
 
@@ -72,13 +88,10 @@ struct KeyboardKeyLayoutSettingsView: View {
       style: .rounded, identifierPrefix: "keyLayoutKind", itemIdentifier: { $0.identifier })
   }
 
-  /// 预览、样式胶囊和当前样式的说明放在同一张卡片里；说明之后各隔一道分隔线是开关：26 键先是「符」与「123」互换，14/18 键还有字母键宽度，每个分段都有「中/英键放在空格左边」。
+  /// 样式胶囊、当前样式的说明和各项开关放在同一张卡片里；预览已提到分段上方，由本页状态驱动。
   private func styleCard(_ kind: TouchKeyLayoutKind) -> some View {
     DesignCard {
       VStack(alignment: .leading, spacing: 14) {
-        KeyLayoutKeyboardPreview(kind: kind, style: style, letterGrid: letterGrid, language: !hidesLanguageKey,
-                                 hidePunctuation: hidesPunctuationKey, hideSymbol: hidesSymbolKey)
-          .padding(.horizontal, 16)
         // 当前样式的说明收进胶囊行末的「?」，没有说明的样式不画。
         HStack(spacing: 0) {
           stylePills(kind)

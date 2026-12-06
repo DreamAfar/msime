@@ -8,6 +8,11 @@ import CoreFoundation
 ///
 /// 设计稿里的候选栏高度由「候选栏大小」（`candidate_scale_percent`）承担：候选栏连同字号、空闲时占同一行的工具栏一起缩放（#10137）。翻页一行没有做：键盘没有翻页按钮，扩展也拿不到可用来翻页的硬件按键。
 struct CandidateOptionsSettingsView: View {
+  /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
+  var embedded = false
+  /// 容器传入的分段控件，画在预览和表单之间。独立打开时为 nil，布局与原样一致。
+  var tabBar: AnyView?
+
   @State private var multilingualEnabled = false
   @State private var multilingualLanguages = ["chinese", "english", "japanese"]
   @State private var mixedEnabled = true
@@ -38,6 +43,9 @@ struct CandidateOptionsSettingsView: View {
   @State private var shuangpinSeparated = false
   @State private var saveFailed = false
   @State private var cloudRecipient = "Google input-tools（inputtools.google.com）"
+  /// 分段容器里那张候选预览要跟着共享文档的字号、字体和配色走；reload 时一并刷新。
+  @State private var previewPreferences: [String: Any] = [:]
+  @Environment(\.colorScheme) private var colorScheme
   /// A docked iPad keyboard has room for larger candidates than a phone strip; the keyboard applies the same limits when it draws.
   private let tablet = UIDevice.current.userInterfaceIdiom == .pad
 
@@ -47,9 +55,19 @@ struct CandidateOptionsSettingsView: View {
   }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 28) {
-        DesignGroup(title: "候选栏") {
+    VStack(spacing: 0) {
+      // 候选栏页原先没有预览；只在嵌进键盘分段容器时补一张，独立打开时保持原样。
+      // 用本页已有的候选预览卡，跟着共享文档的字号、字体和候选配色走。
+      if embedded {
+        CandidatePreviewCard(theme: KeyboardTheme.current, document: previewPreferences,
+                             systemDark: colorScheme == .dark, fontSize: candidateSize)
+          .padding(.horizontal, 16)
+          .padding(.top, 8)
+      }
+      if let tabBar { tabBar }
+      ScrollView {
+        VStack(spacing: 28) {
+          DesignGroup(title: "候选栏") {
           DesignSliderRow(title: "候选字号", value: fontSizeSlider, range: sliderRange, step: 1,
                           identifier: "candidateFontSize") { "\(Int($0))px" }
           DesignDivider()
@@ -192,11 +210,10 @@ struct CandidateOptionsSettingsView: View {
         }
       }
       .padding(.horizontal, 16)
-      .padding(.top, 16)
       .padding(.bottom, 32)
     }
-    .designCanvasBackground()
-    .navigationTitle("候选栏").navigationBarTitleDisplayMode(.inline)
+    }
+    .modifier(KeyboardPageChrome(embedded: embedded, title: "候选栏"))
     .reloadOnAppearAndActive(reload)
   }
 
@@ -309,6 +326,7 @@ struct CandidateOptionsSettingsView: View {
 
   private func reload() {
     guard let preferences = MetasequoiaInputSessionBridge.loadSharedPreferences() else { return }
+    previewPreferences = preferences
     let provider = preferences["cloud_candidate_provider"] as? [String: Any] ?? [:]
     if provider["source"] as? String == "custom", let endpoint = provider["endpoint"] as? String {
       cloudRecipient = URL(string: endpoint.replacingOccurrences(of: "{query}", with: "query"))?.host ?? "所选自定义服务"
