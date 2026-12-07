@@ -138,12 +138,16 @@ struct CandidateOptionsSettingsView: View {
 
         DesignGroup(title: "预编辑") {
           DesignToggleRow(title: "双拼显示原始按键", info: "关闭后显示按键对应的完整拼音或粤拼",
-                          isOn: storedTop("shuangpin_preedit_uses_raw", $shuangpinRaw))
+                          isOn: previewing(storedTop("shuangpin_preedit_uses_raw", $shuangpinRaw)) {
+                            previewState.preeditUsesRaw = $0
+                          })
             .accessibilityIdentifier("shuangpinPreeditUsesRaw")
           // 「双拼分隔」（#10717）：共享设置页「双拼预编辑」的第三档，只在显示原始按键时起作用，所以关掉上一项时不列出。
           if shuangpinRaw {
             DesignToggleRow(title: "原始按键按音节分隔", info: "在原始按键之间按音节加分隔符，例如自然码 nimf 显示为 ni'mf",
-                            isOn: storedTop("shuangpin_preedit_separated", $shuangpinSeparated))
+                            isOn: previewing(storedTop("shuangpin_preedit_separated", $shuangpinSeparated)) {
+                              previewState.preeditSeparated = $0
+                            })
               .accessibilityIdentifier("shuangpinPreeditSeparated")
           }
         }
@@ -165,7 +169,7 @@ struct CandidateOptionsSettingsView: View {
         DesignGroup(title: "候选内容", footer: saveFailed ? SettingsSaveFailure.message : nil) {
           // 副标题就是隐私说明：只有打开这个开关，输入的编码才会离开设备。
           DesignToggleRow(title: "云候选", info: "仅将当前拼写发送给 \(cloudRecipient)，不发送已上屏内容、词库或历史；需允许完全访问",
-                          isOn: $cloudCandidates)
+                          isOn: previewing($cloudCandidates) { previewState.cloudCandidates = $0 })
             .accessibilityIdentifier("cloudCandidates")
           DesignDivider()
           NavigationLink {
@@ -180,7 +184,9 @@ struct CandidateOptionsSettingsView: View {
             .accessibilityIdentifier("englishSuggestions")
           DesignDivider()
           DesignToggleRow(title: "候选混输", info: "关闭后保留各项设置，再开启时恢复",
-                          isOn: stored("mixed_input", "enabled", $mixedEnabled))
+                          isOn: previewing(stored("mixed_input", "enabled", $mixedEnabled)) {
+                            previewState.mixedEnabled = $0
+                          })
             .accessibilityIdentifier("mixedInputEnabled")
           DesignDivider()
           // 候选混输关着时下面几行变灰，但「?」仍能点开：用行的 `enabled`，不要对整行用 `.disabled`（那会连「?」一起禁用）。
@@ -198,15 +204,21 @@ struct CandidateOptionsSettingsView: View {
                      enabled: mixedEnabled && english)
           DesignDivider()
           DesignToggleRow(title: "符号混输", info: "打出符号的名称时在候选中加入对应符号，如「正负」后面是 ±", enabled: mixedEnabled,
-                          isOn: stored("mixed_input", "symbols", $symbols))
+                          isOn: previewing(stored("mixed_input", "symbols", $symbols)) {
+                            previewState.mixedSymbols = $0
+                          })
             .accessibilityIdentifier("mixedSymbols")
           DesignDivider()
           DesignToggleRow(title: "emoji 混输", info: "在候选中加入匹配的 emoji，紧跟在它描绘的那个词后面", enabled: mixedEnabled,
-                          isOn: stored("mixed_input", "emoji", $emoji))
+                          isOn: previewing(stored("mixed_input", "emoji", $emoji)) {
+                            previewState.mixedEmoji = $0
+                          })
             .accessibilityIdentifier("mixedEmoji")
           DesignDivider()
           DesignToggleRow(title: "颜文字混输", info: "在候选中加入匹配的颜文字，排在同一个词的 emoji 之后", enabled: mixedEnabled,
-                          isOn: stored("mixed_input", "kaomoji", $kaomoji))
+                          isOn: previewing(stored("mixed_input", "kaomoji", $kaomoji)) {
+                            previewState.mixedKaomoji = $0
+                          })
             .accessibilityIdentifier("mixedKaomoji")
           DesignDivider()
           DesignToggleRow(title: "以词定字", info: "长按词语候选，只上屏首字或末字",
@@ -344,6 +356,16 @@ struct CandidateOptionsSettingsView: View {
     })
   }
 
+  /// 照常写偏好，写完再把新值交给共享预览状态：本页拨的开关要在上方那张键盘预览里当场看到效果
+  /// （云候选那一枚候选、编码串的原始按键与分隔符、混输的符号 / emoji / 颜文字）。
+  private func previewing<Value>(_ binding: Binding<Value>, _ apply: @escaping (Value) -> Void) -> Binding<Value> {
+    Binding(get: { binding.wrappedValue }, set: { value in
+      binding.wrappedValue = value
+      // 写不进去时页面已经按文档把控件退回旧值，这里跟着退回，预览不会停在没保存上的那一项。
+      apply(binding.wrappedValue)
+    })
+  }
+
   private func reload() {
     guard let preferences = MetasequoiaInputSessionBridge.loadSharedPreferences() else { return }
     previewPreferences = preferences
@@ -374,6 +396,14 @@ struct CandidateOptionsSettingsView: View {
     shuangpinRaw = preferences["shuangpin_preedit_uses_raw"] as? Bool ?? true
     shuangpinSeparated = preferences["shuangpin_preedit_separated"] as? Bool ?? false
     wordCharacter = (preferences["word_character"] as? [String: Any])?["enabled"] as? Bool ?? wordCharacter
+    // 上方那张键盘预览的候选行也按文档重读：云候选、编码串和混输的几项，回到前台或重置后都是新值。
+    previewState.cloudCandidates = cloudCandidates
+    previewState.preeditUsesRaw = shuangpinRaw
+    previewState.preeditSeparated = shuangpinSeparated
+    previewState.mixedEnabled = mixedEnabled
+    previewState.mixedSymbols = symbols
+    previewState.mixedEmoji = emoji
+    previewState.mixedKaomoji = kaomoji
   }
 
   /// 符号混输（`mixed_input.symbols`）默认开，共享文档只在关掉时才写这个键，所以缺键读作开，不沿用页面上的旧值。

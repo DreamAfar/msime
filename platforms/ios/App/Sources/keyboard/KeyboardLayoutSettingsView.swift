@@ -437,6 +437,8 @@ struct KeyboardLayoutSettingsView: View {
                       isOn: Binding(get: { spaceVoice }, set: { enabled in
                         spaceVoice = enabled
                         KeyboardLayoutPreference.spaceVoice = enabled
+                        // 预览里的空格键当场收起或画上麦克风，不用回键盘里试。
+                        previewState.spaceVoice = enabled
                       }))
       .accessibilityIdentifier("appSpaceVoiceSwitch")
     }

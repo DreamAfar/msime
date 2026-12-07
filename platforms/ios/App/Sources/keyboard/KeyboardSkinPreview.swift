@@ -31,6 +31,9 @@ struct KeyboardSkinPreview: View {
   var keyLayout: TouchKeyLayoutStyle = TouchKeyLayoutStyle.mirrored
   /// 九键双拼字母层空格后面的 0。
   var nineKeyZero: Bool = false
+  /// 九宫格画哪一种键面：全拼九键的字母、九键双拼的数字加声母韵母、笔画的六个笔画字形。
+  /// 键盘页按当前方案传，其余预览页不传，仍是原来的字母九宫格。
+  var nineKeyFaces: KeyboardNineKeyFaces = .letters
   /// 「按键布局」页的反馈：与「标准」不同的底行键在键外侧描一圈强调色，键位取自 `TouchKeyLayoutKind.highlightedSlots`。
   /// 默认为空，皮肤、工具栏、候选栏等只做展示的预览不描；被挤动的键宽度没变，不描。
   var highlightedSlots: Set<TouchBottomRowLayout.Slot> = []
@@ -43,6 +46,14 @@ struct KeyboardSkinPreview: View {
   var bottomHints: [String: String]? = nil
   /// 候选行左侧编码串的字号点数（「编码字号」）；nil 时沿用固定的文字样式。
   var preeditFontSize: Int? = nil
+  /// 候选行左侧的编码串本身：候选栏页按「双拼显示原始按键」「按音节分隔」算好传进来（`nimf` / `ni'mf`），
+  /// 其余页面和缩略图不传，仍是原来的 `ni hao`。
+  var preeditText: String = "ni hao"
+  /// 候选行里额外演示的项：云候选和候选混输的符号、emoji、颜文字，由候选栏页的开关决定；
+  /// 不传时只画两枚中文候选，其余预览页的画法不变。
+  var candidateExtras: [KeyboardCandidateExtra] = []
+  /// 空格键上画不画麦克风（「长按空格语音输入」）。关掉后只剩方案短名，与键盘的 `spaceKeyFace` 一致。
+  var showsSpaceVoice: Bool = true
   /// 点字母键的回调（参数是小写字母）；为 nil 时字母键不可点。仅 26 键字母层生效。
   var onLetterTap: ((String) -> Void)? = nil
   /// 点 14/18 键的回调（参数是那一格的字母组，如 `qw`）；为 nil 时不可点。仅字母网格生效。
@@ -161,16 +172,38 @@ struct KeyboardSkinPreview: View {
 
   private var candidateStrip: some View {
     HStack(spacing: 10) {
-      Text("ni hao").font(preeditFont)
+      Text(preeditText).font(preeditFont)
         .foregroundStyle(color(skin.accent))
       Text("你好").font(candidateWordFont(weight: .medium))
       Text("你号").font(candidateWordFont(weight: .regular))
+      ForEach(candidateExtras) { extra in candidateExtra(extra) }
       Spacer(minLength: 0)
       Text(nineKey ? "九键" : letterGrid?.title ?? "全拼").font(candidateHintFont)
     }
     .lineLimit(1)
+    .minimumScaleFactor(0.6)
     .padding(.horizontal, 6).frame(height: stripHeight * stripScale)
     .background(color(skin.keyBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+  }
+
+  /// 候选行里多画的一项。云候选画一枚云图标加「云候选」，与键盘给云端来源的候选挂的云标记同一个意思；
+  /// 混输的示例直接写它加进来的是什么——符号、一个 emoji、一个颜文字，让人一眼看出开关的作用。
+  @ViewBuilder
+  private func candidateExtra(_ extra: KeyboardCandidateExtra) -> some View {
+    switch extra {
+    case .cloud:
+      HStack(spacing: 3) {
+        Image(systemName: "cloud.fill").foregroundStyle(color(skin.secondary))
+        Text("云候选")
+      }
+      .font(candidateHintFont)
+    case .symbol:
+      Text("±").font(candidateHintFont)
+    case .emoji:
+      Text("😀").font(candidateHintFont)
+    case .kaomoji:
+      Text("(๑•̀ㅂ•́)و").font(candidateHintFont)
+    }
   }
 
   /// 候选词按「候选字号」与「候选栏大小」一起缩放，与键盘用同一条 `CandidateFontPreference.font`；
@@ -358,20 +391,82 @@ struct KeyboardSkinPreview: View {
     }.frame(width: nineKeySidebarWidth)
   }
 
-  // Same frame as the keyboard's pinyin grid: key 1 opens symbols, the right column holds ⌫, the syllable separator and the closing mark.
+  /// 九宫格，与键盘同一块位置：全拼九键印字母（1 键是符号入口），九键双拼印数字加这一键的声母、韵母，
+  /// 笔画换成两排六个笔画字形。三者共用外框、左侧符号栏和右列，只有中间这九格不一样。
+  @ViewBuilder
   private var nineKeyGrid: some View {
-    VStack(spacing: layout.rowSpacing) {
-      row(["@#", "ABC", "DEF"])
-      row(["GHI", "JKL", "MNO"])
-      row(["PQRS", "TUV", "WXYZ"])
+    switch nineKeyFaces {
+    case .strokes:
+      // 笔画的六个键：横 竖 撇 / 点 折 通配，字形下面一行小字是笔画名，与键盘的 `StrokeKeypadView` 相同。
+      VStack(spacing: layout.rowSpacing) {
+        ForEach(Array(StrokeKeyLayout.rows.enumerated()), id: \.offset) { _, keys in
+          HStack(spacing: CGFloat(layout.keySpacing)) {
+            ForEach(keys, id: \.ascii) { stroke in strokeKey(stroke.face, name: stroke.name) }
+          }
+        }
+      }
+    case .digits(let hints):
+      // 九键双拼：数字是主标签，下面一行是这个键上的声母、韵母；表没取到时只印数字。
+      VStack(spacing: layout.rowSpacing) {
+        ForEach(Self.nineKeyDigitRows, id: \.self) { digits in
+          HStack(spacing: CGFloat(layout.keySpacing)) {
+            ForEach(digits, id: \.self) { digit in nineKeyDigit(digit, hint: hints[digit]) }
+          }
+        }
+      }
+    case .letters:
+      VStack(spacing: layout.rowSpacing) {
+        row(["@#", "ABC", "DEF"])
+        row(["GHI", "JKL", "MNO"])
+        row(["PQRS", "TUV", "WXYZ"])
+      }
     }
   }
 
-  /// 九键右列在九宫格旁的几格，都画成功能键。
+  /// 九宫格的数字，按键盘的三行排：1–9 各占一格。
+  private static let nineKeyDigitRows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]]
+
+  /// 九键双拼的一个数字键：数字作主标签，下面一行是这一键上的声母、韵母（键盘上是 `subtitle`）。
+  private func nineKeyDigit(_ digit: String, hint: String?) -> some View {
+    ZStack {
+      keySurface()
+      VStack(spacing: 0) {
+        Text(digit).font(.system(size: 15, weight: .medium))
+          .foregroundStyle(color(skin.keyForeground))
+        if let hint, !hint.isEmpty {
+          Text(hint).font(.system(size: 8)).foregroundStyle(color(skin.secondary))
+            .lineLimit(1).minimumScaleFactor(0.6)
+        }
+      }.padding(.horizontal, 1)
+    }
+  }
+
+  /// 笔画的一个键：键面是笔画字形，下面一行小字是笔画名（横、竖、撇…），与键盘一样用强调色。
+  private func strokeKey(_ face: String, name: String) -> some View {
+    ZStack {
+      keySurface()
+      VStack(spacing: 0) {
+        Text(face).font(.system(size: 17, weight: .medium)).foregroundStyle(color(skin.keyForeground))
+        Text(name).font(.system(size: 8)).foregroundStyle(color(skin.accent))
+          .lineLimit(1).minimumScaleFactor(0.6)
+      }
+    }
+  }
+
+  /// 九键右列在九宫格旁的几格，都画成功能键。笔画没有音节可分，中间那一格在键盘上是「重输」而不是「分词」。
   private func nineKeyControls(_ titles: [String]) -> some View {
     VStack(spacing: layout.rowSpacing) {
-      ForEach(Array(titles.enumerated()), id: \.offset) { _, title in key(title, function: true) }
+      ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+        key(nineKeyControlFace(title, index: index, count: titles.count), function: true)
+      }
     }.frame(width: nineKeySidebarWidth)
+  }
+
+  /// 右列中间那一格的字：拼音九键和九键双拼组字时是「分词」，笔画没有音节可分，键盘把它换成「重输」
+  /// （`NineKeyMiddleKey.resolve(stroke:)`）。右列只有 ⌫ 和这一格时它也还是中间那一格。
+  private func nineKeyControlFace(_ title: String, index: Int, count: Int) -> String {
+    guard case .strokes = nineKeyFaces, index == count / 2 else { return title }
+    return "重输"
   }
 
   /// 九键「右侧大回车」：符号栏下方是 符，九宫格下方是底行中间几格，右列 ⌫ 和分词下面的回车从第三行一直伸到底行，与键盘和「按键布局」页的画法相同。整块占九宫格加底行的高度，回车的高度是一排九宫格、一道行距和底行之和。
@@ -450,7 +545,8 @@ struct KeyboardSkinPreview: View {
         ZStack {
           keySurface()
           HStack(spacing: 3) {
-            Image(systemName: "mic.fill").font(.system(size: 11))
+            // 关掉「长按空格语音输入」后不画麦克风，只剩方案短名，与键盘的 `spaceKeyFace` 一致。
+            if showsSpaceVoice { Image(systemName: "mic.fill").font(.system(size: 11)) }
             Text(letterGrid?.title ?? "全拼").font(.system(size: 11))
           }
           .foregroundStyle(color(skin.secondary))

@@ -69,9 +69,12 @@ struct KeyboardPreviewPane: View {
                                hidesSymbol: state.hidesSymbol),
       heightAdjustment: state.height, topStrip: topStrip, stripScale: state.stripScale,
       candidateFontSize: state.candidateFontSize, keyLayout: state.keyLayout, nineKeyZero: state.nineKeyZero,
+      nineKeyFaces: state.nineKeyFaces,
       highlightedSlots: highlightedSlots, highlightsSidebar: highlightsSidebar,
       letterCornerHints: state.letterCornerHints, bottomHints: state.letterBottomHints,
-      preeditFontSize: state.preeditFontSize, onLetterTap: onLetterTap,
+      preeditFontSize: state.preeditFontSize, preeditText: state.preeditSample,
+      candidateExtras: state.candidateExtras, showsSpaceVoice: state.spaceVoice,
+      onLetterTap: onLetterTap,
       onLetterGridTap: onLetterGridTap,
       highlightedLetter: highlightedLetter,
       onBottomKeyTap: onBottomKeyTap.map { handler in

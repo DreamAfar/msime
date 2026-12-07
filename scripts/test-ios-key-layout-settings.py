@@ -12,6 +12,9 @@ SIDEBAR_EDITOR = KEYBOARD / "NineKeySidebarEditorView.swift"
 # 四页共用的预览头和它画的键盘，键面高亮、底行点击和读屏都由这两个文件决定。
 PANE = KEYBOARD / "KeyboardPreviewPane.swift"
 SKIN = KEYBOARD / "KeyboardSkinPreview.swift"
+# 四页共用的预览状态（空格麦克风、候选行示例都在这里）和候选栏页（它拨的开关要当场交给预览）。
+STATE = KEYBOARD.parent / "app/KeyboardPreviewState.swift"
+CANDIDATE_PAGE = ROOT / "platforms/ios/App/Sources/settings/CandidateOptionsSettingsView.swift"
 SETTINGS_DESIGN = ROOT / "platforms/ios/App/Sources/app/SettingsDesign.swift"
 
 
@@ -490,6 +493,86 @@ class SharedPreviewContract(unittest.TestCase):
         # 键盘页是二级页：进来就收起底部标签栏，把纵向空间让给预览和表单，返回时系统恢复。
         tabs = (KEYBOARD / "KeyboardSettingsTabsView.swift").read_text()
         self.assertIn(".toolbar(.hidden, for: .tabBar)", tabs)
+
+    def test_nine_key_grid_follows_the_current_scheme(self):
+        # 九宫格不是只有字母一种脸：九键双拼印数字加这一键的声母、韵母，笔画印六个笔画字形。
+        # 按当前方案算，不看「布局样式」点了哪一类胶囊——从别的方案点开 9 键仍是通用的字母九宫格。
+        state = STATE.read_text()
+        self.assertIn("enum KeyboardNineKeyFaces: Equatable", state)
+        faces = member(state, "  var nineKeyFaces: KeyboardNineKeyFaces {")
+        self.assertIn("if scheme.isStroke { return .strokes }", faces)
+        self.assertIn("if scheme == .nineKeyShuangpin { return .digits(nineKeyHints) }", faces)
+        self.assertIn("return .letters", faces)
+        # 短名和键盘取键面用同一张表（`compactHint`）；表没取到时为空，键面退回只印数字。
+        self.assertIn("nineKeyHints = Self.nineKeyHints(for: scheme, document: document)",
+                      member(state, "  func reload() {"))
+        hints = member(state, "  static func nineKeyHints(")
+        self.assertIn("guard scheme == .nineKeyShuangpin else { return [:] }", hints)
+        self.assertIn("NineKeyShuangpinLayout.current(in: document)", hints)
+        self.assertIn("$0[$1.key] = $1.compactHint", hints)
+        self.assertIn("nineKeyFaces: state.nineKeyFaces", self.pane)
+        skin = SKIN.read_text()
+        self.assertIn("var nineKeyFaces: KeyboardNineKeyFaces = .letters", skin)
+        grid = member(skin, "  private var nineKeyGrid: some View {")
+        for piece in ("case .strokes:", "StrokeKeyLayout.rows", "case .digits(let hints):",
+                      "nineKeyDigit(digit, hint: hints[digit])", "case .letters:",
+                      'row(["@#", "ABC", "DEF"])'):
+            self.assertIn(piece, grid, piece)
+        # 笔画没有音节可分，右列中间那一格在键盘上是「重输」而不是「分词」。
+        control = member(skin, "  private func nineKeyControlFace(")
+        self.assertIn("guard case .strokes = nineKeyFaces, index == count / 2 else { return title }", control)
+        self.assertIn('return "重输"', control)
+        # 笔画键的字形和名字取自键盘那张表，不在这里另抄一份；设置 App 因此要编入它。
+        self.assertIn("- input/StrokeKeyLayout.swift", (ROOT / "platforms/ios/project.yml").read_text())
+
+    def test_space_voice_toggle_hides_the_mic_in_the_preview(self):
+        # 「长按空格语音输入」拨一下就影响预览：关掉后空格只剩方案短名，与键盘的 `spaceKeyFace` 一致。
+        toggle = member(LAYOUT_PAGE.read_text(), '      DesignToggleRow(title: "长按空格语音输入",')
+        self.assertIn("previewState.spaceVoice = enabled", toggle)
+        state = STATE.read_text()
+        self.assertIn("@Published var spaceVoice = KeyboardLayoutPreference.spaceVoice", state)
+        self.assertIn("spaceVoice = KeyboardLayoutPreference.spaceVoice", member(state, "  func reload() {"))
+        self.assertIn("showsSpaceVoice: state.spaceVoice", self.pane)
+        skin = SKIN.read_text()
+        space = skin[skin.index("    case .space:"):]
+        self.assertIn('if showsSpaceVoice { Image(systemName: "mic.fill")', space)
+
+    def test_preedit_sample_follows_the_two_shuangpin_switches(self):
+        # 「双拼显示原始按键」开着时编码串画按下的键（自然码 nimf），再开「按音节分隔」就加 `'`；
+        # 全拼、五笔和关掉原始按键时仍是完整拼音。
+        sample = member(STATE.read_text(), "  var preeditSample: String {")
+        self.assertIn('guard preeditUsesRaw, shuangpin else { return "ni hao" }', sample)
+        self.assertIn('return preeditSeparated ? "ni\'mf" : "nimf"', sample)
+        self.assertIn("preeditText: state.preeditSample", self.pane)
+        skin = SKIN.read_text()
+        self.assertIn("Text(preeditText).font(preeditFont)", skin)
+        self.assertNotIn('Text("ni hao").font(preeditFont)', skin)
+
+    def test_candidate_extras_demo_cloud_and_mixed_input(self):
+        # 云候选和混输的符号、emoji、颜文字按键盘给候选排序的顺序排在中文候选后面；
+        # 混输总开关关着时只剩云候选，与候选栏页把三行变灰的规则一致。
+        extras = member(STATE.read_text(), "  var candidateExtras: [KeyboardCandidateExtra] {")
+        self.assertIn("var extras: [KeyboardCandidateExtra] = cloudCandidates ? [.cloud] : []", extras)
+        self.assertIn("guard mixedEnabled else { return extras }", extras)
+        self.assertIn("if mixedSymbols { extras.append(.symbol) }", extras)
+        self.assertIn("if mixedEmoji { extras.append(.emoji) }", extras)
+        self.assertIn("if mixedKaomoji { extras.append(.kaomoji) }", extras)
+        self.assertIn("candidateExtras: state.candidateExtras", self.pane)
+        extra = member(SKIN.read_text(), "  private func candidateExtra(")
+        for piece in ('Text("云候选")', 'Text("±")', 'Text("😀")', 'Text("(๑•̀ㅂ•́)و")'):
+            self.assertIn(piece, extra)
+
+    def test_candidate_page_hands_its_switches_to_the_preview(self):
+        # 候选栏页拨的每一项都要当场写进共享状态：只写偏好的话，上方那张键盘预览要等下次进页面才变。
+        page = CANDIDATE_PAGE.read_text()
+        self.assertIn("isOn: previewing($cloudCandidates) { previewState.cloudCandidates = $0 }", page)
+        for field in ("preeditUsesRaw", "preeditSeparated", "mixedEnabled", "mixedSymbols",
+                      "mixedEmoji", "mixedKaomoji"):
+            self.assertIn(f"previewState.{field} = $0", page, field)
+        # 回到前台或重置后按文档重读一遍，预览不会停在旧开关上。
+        for field, local in (("preeditUsesRaw", "shuangpinRaw"), ("mixedSymbols", "symbols"),
+                             ("mixedEmoji", "emoji"), ("mixedKaomoji", "kaomoji")):
+            self.assertIn(f"previewState.{field} = {local}", page, field)
 
     def test_canvas_sizes_by_width_so_all_four_pages_are_equally_wide(self):
         # 纵向空间在四页不一样，交给 aspectRatio 会让同一张键盘在四页宽窄不同；键盘页按宽度定大小。

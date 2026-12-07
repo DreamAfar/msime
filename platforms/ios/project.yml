@@ -85,6 +85,8 @@ targets:
         includes:
           - input/FourteenKeyLayout.swift
           - input/EighteenKeyLayout.swift
+          # 笔画六个键的字形和名字：键盘页预览在笔画方案下按它画九宫格，与键盘同一张表。
+          - input/StrokeKeyLayout.swift
       - path: ../../shared/backend
         excludes:
           - Tests/**
