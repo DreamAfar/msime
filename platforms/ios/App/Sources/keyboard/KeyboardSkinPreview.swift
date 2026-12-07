@@ -187,10 +187,12 @@ struct KeyboardSkinPreview: View {
   }
 
   /// 候选行左侧的编码串按「编码字号」缩放，与候选词的「候选字号」分开；没传时沿用候选字号的画法。
+  /// 文本样式用 `UIFont.TextStyle` 的 `.caption1`（UIKit 里没有 `.caption`，那是 SwiftUI 的叫法），
+  /// 与键盘候选栏画编码串的那处一致。
   private var preeditFont: Font {
     guard let size = preeditFontSize else { return candidateHintFont }
     let scale = CGFloat(size) / CGFloat(CandidateFontPreference.defaultPreeditSize) * stripScale
-    return Font(CandidateFontPreference.font(.caption, scale: scale))
+    return Font(CandidateFontPreference.font(.caption1, scale: scale))
   }
 
   /// 用皮肤配色画的空闲工具栏：品牌圆片，各项目等宽排列，最后是收起箭头。
