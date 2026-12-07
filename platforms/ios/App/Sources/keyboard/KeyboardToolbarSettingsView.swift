@@ -84,6 +84,8 @@ struct KeyboardToolbarSettingsView: View {
     }
     .modifier(KeyboardPageChrome(embedded: embedded, title: "键盘工具栏"))
     .reloadOnAppearAndActive(reload)
+    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把显示方式和按钮开关换成新值。
+    .onChange(of: previewState.resetRevision) { _, _ in reload() }
   }
 
   /// 预览工具栏上品牌键和收起键之间的按钮；nil 是键盘空闲时不显示工具栏内容（显示方式为「隐藏」，或者按钮全部关掉、只剩品牌键和收起键），26 键「长空格」时这一行总带着 符；显示方式为「隐藏」时 符 也不画，这一行只剩品牌和收起，与键盘的 `toolbarRowHidden` 一致（`KeyboardToolbarPreviewRow`）。

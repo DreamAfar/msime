@@ -8,7 +8,13 @@ struct KeyboardPreviewPane: View {
   let topStrip: KeyboardPreviewTopStrip
   /// 键盘设置页给被单独改过动作的按键标短名，并可点键进编辑页；其他分段只展示。
   var onLetterTap: ((String) -> Void)? = nil
+  /// 点 14/18 键的回调（参数是那一格的字母组）；键盘设置页用它打开逐键设置，其他分段为 nil。
+  var onLetterGridTap: ((FourteenKeyLayout.Key) -> Void)? = nil
+  /// 正在编辑上下滑动/长按的那个字母键（小写）；键盘设置页在 Sheet 打开时传，预览在它外面描一圈强调色。
+  var highlightedLetter: String? = nil
   var onBottomKeyTap: ((BottomKeySwipeKey) -> Void)? = nil
+  /// 正在编辑上下滑动/长按的那个底行键；同样在 Sheet 打开时传，预览在那一格外面描一圈强调色。
+  var editingBottomKey: BottomKeySwipeKey? = nil
   /// 布局样式分段的反馈：与「标准」不同的底行键在键外侧描强调色；其他分段为空集，不描。
   var highlightedSlots: Set<TouchBottomRowLayout.Slot> = []
   /// 9 键左侧符号栏用了自定义符号表时整栏描强调色；其他分段为 false。
@@ -41,6 +47,20 @@ struct KeyboardPreviewPane: View {
     }
   }
 
+  /// 可配的底行按键 → 预览图的底行槽位，与 `bottomSwipeKey(for:)` 互逆，用来给正在编辑的那一格描边。
+  /// 常用标点在预览图里画在逗号那一格（句号另算），所以 `.punctuation` 对 `.comma`。
+  private func slot(for key: BottomKeySwipeKey) -> TouchBottomRowLayout.Slot {
+    switch key {
+    case .space: .space
+    case .language: .language
+    case .symbols: .symbols
+    case .emoji: .emoji
+    case .enter: .returnKey
+    case .punctuation: .comma
+    case .period: .period
+    }
+  }
+
   private var preview: some View {
     KeyboardSkinPreview(
       skin: KeyboardTheme.current, nineKey: state.nineKey, letterGrid: state.visibleLetterGrid,
@@ -50,10 +70,14 @@ struct KeyboardPreviewPane: View {
       heightAdjustment: state.height, topStrip: topStrip, stripScale: state.stripScale,
       candidateFontSize: state.candidateFontSize, keyLayout: state.keyLayout, nineKeyZero: state.nineKeyZero,
       highlightedSlots: highlightedSlots, highlightsSidebar: highlightsSidebar,
-      letterBadges: state.letterBadges, onLetterTap: onLetterTap,
+      letterCornerHints: state.letterCornerHints, bottomHints: state.letterBottomHints,
+      preeditFontSize: state.preeditFontSize, onLetterTap: onLetterTap,
+      onLetterGridTap: onLetterGridTap,
+      highlightedLetter: highlightedLetter,
       onBottomKeyTap: onBottomKeyTap.map { handler in
         { slot in if let key = bottomSwipeKey(for: slot) { handler(key) } }
       },
+      editingSlot: editingBottomKey.map { slot(for: $0) },
       fullDeviceBottom: true)
       .gesture(spacingDrag)
       .accessibilityIdentifier(identifier)

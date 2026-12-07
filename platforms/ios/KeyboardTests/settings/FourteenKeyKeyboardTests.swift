@@ -36,6 +36,9 @@ final class FourteenKeyKeyboardTests: XCTestCase {
     XCTAssertTrue(l.holdLetters.isEmpty)
     XCTAssertTrue(FourteenKeyLayout.rows[2][3].holdLetters.isEmpty, "M has no hold menu")
     XCTAssertEqual(qw.keyID, "FourteenQW")
+    // 逐键手势配置按网格加字母组存：14 键和 18 键有同名字母键（M、V、L…），不能只按字母。
+    XCTAssertEqual(qw.gestureKey, "fourteen:qw")
+    XCTAssertEqual(l.gestureKey, "fourteen:l")
     // 每个键都记到 client-services 认得的 id 上，否则整批按键统计会被拒收。
     for key in FourteenKeyLayout.rows.joined() {
       XCTAssertNotNil(key.keyID, key.face)

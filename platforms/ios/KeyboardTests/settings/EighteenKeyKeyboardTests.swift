@@ -42,6 +42,9 @@ final class EighteenKeyKeyboardTests: XCTestCase {
     XCTAssertEqual(we.holdLetters, ["w", "e"])
     XCTAssertTrue(q.holdLetters.isEmpty)
     XCTAssertEqual(we.keyID, "EighteenWE")
+    // 与 14 键的 QW 分开存：两套网格有同名字母键，手势配置不能互相顶替。
+    XCTAssertEqual(we.gestureKey, "eighteen:we")
+    XCTAssertEqual(FourteenKeyLayout.rows[0][0].gestureKey, "fourteen:qw")
     XCTAssertEqual(EighteenKeyLayout.rows.joined().compactMap(\.keyID).count, 18,
                    "every key counts on an id client-services accepts, or the whole batch is refused")
     XCTAssertEqual(FourteenKeyLayout.rows[0][0].keyID, "FourteenQW", "the 14 keys keep their own ids")

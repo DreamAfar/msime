@@ -2,7 +2,7 @@ import AudioToolbox
 import SwiftUI
 import UIKit
 
-/// 键盘页，对应 Android 的 `KeyboardOptionsPage`：上面是四页共用的键盘预览（高度用下面「键盘高度」滑块调，键盘上左右拖改键距、上下拖改行间距），然后是布局（中文键盘 26 / 18 / 14 / 9 键、双拼和五笔的字母键布局、双拼键位提示、高度和间距）、按键反馈、手势、iPad 选项、恢复默认和更多（候选栏、键盘工具栏、AI 润色与回复）。
+/// 键盘页，对应 Android 的 `KeyboardOptionsPage`：上面是四页共用的键盘预览（高度用下面「键盘高度」滑块调，键盘上左右拖改键距、上下拖改行间距），然后是布局（中文键盘 26 / 18 / 14 / 9 键、双拼和五笔的字母键布局、双拼键位提示、高度和间距）、按键反馈、手势、iPad 选项和更多（候选栏、键盘工具栏、AI 润色与回复）。恢复默认在键盘页右上角，四段共用，勾哪段重置哪段（`KeyboardSettingsResetSheet`）。
 ///
 /// 按键反馈里的「音效」选按键音包：列表是 `msime_client_plugins` 的 `catalog` 里的按键音包（`KeySoundPackPolicy.packs`），选中时写共享偏好 `plugins.key_sound.pack` 并试听这个包的普通键声音。按键音关着时这一行置灰。
 ///
@@ -82,7 +82,6 @@ struct KeyboardLayoutSettingsView: View {
           gestureGroup
           bottomSwipeGroup
           if UIDevice.current.userInterfaceIdiom == .pad { tabletGroup }
-          resetGroup
           moreGroup
         }
         .padding(.horizontal, 16)
@@ -93,11 +92,16 @@ struct KeyboardLayoutSettingsView: View {
     .modifier(KeyboardPageChrome(embedded: embedded, title: "键盘"))
     // 这一页停在后台时，用户可能在键盘里改了高度或间距；回到前台重新读一遍文档，页面上才不会留着旧值。
     .reloadOnAppearAndActive(readPreferences)
+    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把开关、滑块和逐键摘要换成新值。
+    .onChange(of: previewState.resetRevision) { _, _ in
+      readPreferences()
+      bottomSwipeRevision &+= 1
+    }
     // 目录要读每个包的清单，放到主线程之外；页面消失时任务随之取消。
     .task { keySoundPacks = await Task.detached(priority: .userInitiated) { Self.installedKeySoundPacks() }.value }
-    // 点预览图字母键 → 底部弹出该键的上滑/下滑设置；关闭时重算徽标，预览图立即反映刚才改的动作。
-    .sheet(item: $editingLetter, onDismiss: { previewState.refreshBadges() }) { target in
-      LetterSwipeKeyEditorSheet(letter: target.letter)
+    // 点预览图字母键 → 底部弹出该键的上滑/下滑设置；关闭时重算底部提示，预览图立即反映刚才改的动作。
+    .sheet(item: $editingLetter, onDismiss: { previewState.refreshBottomHints() }) { target in
+      LetterSwipeKeyEditorSheet(target: target)
     }
     .sheet(item: $editingBottomKey, onDismiss: { bottomSwipeRevision &+= 1 }) { key in
       BottomKeySwipeEditorSheet(key: key)
@@ -114,18 +118,26 @@ struct KeyboardLayoutSettingsView: View {
   private var drawsNumberRow: Bool { !nineKey && letterGrid == nil }
 
   /// 四页统一的预览：键盘形态、样式、隐藏项和字母键徽标都由 `KeyboardPreviewState` 给，
-  /// 这一页只补上自己的交互（点字母键、点底行键进编辑页）。四个分段因此画的是同一张键盘。
+  /// 这一页只补上自己的交互（点字母键、点 14/18 键、点底行键进编辑页，点开的那一键在预览里描一圈）。
+  /// 四个分段因此画的是同一张键盘。
   private var preview: some View {
     KeyboardPreviewPane(
       state: previewState,
       topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
-      onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,
-      onBottomKeyTap: { editingBottomKey = $0 })
+      onLetterTap: letterSwipeEditable ? { editingLetter = .letter($0) } : nil,
+      onLetterGridTap: letterGridEditable ? { editingLetter = .grid($0) } : nil,
+      highlightedLetter: editingLetter?.preferenceKey,
+      onBottomKeyTap: { editingBottomKey = $0 },
+      editingBottomKey: editingBottomKey)
   }
 
   /// 能点预览图的字母键进编辑页：停在 26 键，且滑动或长按选项至少一个开着——
   /// 滑动总开关关掉但长按选项开着时也要能点，否则逐键长按清单就没有入口。
   private var letterSwipeEditable: Bool { (swipeSymbols || letterHold) && letterGrid == nil && !nineKey }
+
+  /// 14/18 键同样能点开逐键设置：预览画的是字母网格，且滑动或长按至少一个开着。
+  /// 两类的键面不同，但配置各按 `gestureKey` 存在同一张表里。
+  private var letterGridEditable: Bool { (swipeSymbols || letterHold) && previewState.visibleLetterGrid != nil }
 
   // MARK: - 分组
 
@@ -177,7 +189,12 @@ struct KeyboardLayoutSettingsView: View {
       if ChineseInputScheme.shuangpin.isOfferedByEdition || ChineseInputScheme.cantoneseShuangpin.isOfferedByEdition {
         DesignToggleRow(
           title: "双拼键位提示", info: "双拼方案和粤语双拼的 26 键键盘在字母键底部显示这个键代表的声母和韵母；关闭后键面只留字母",
-          isOn: Binding(get: { shuangpinKeyHints }, set: { saveShuangpinKeyHints($0) }))
+          isOn: Binding(get: { shuangpinKeyHints }, set: { enabled in
+            shuangpinKeyHints = enabled
+            saveShuangpinKeyHints(enabled)
+            previewState.shuangpinHintsEnabled = enabled
+            previewState.refreshBottomHints()
+          }))
         .accessibilityIdentifier("appShuangpinKeyHintsToggle")
         DesignDivider()
       }
@@ -324,6 +341,8 @@ struct KeyboardLayoutSettingsView: View {
                       isOn: Binding(get: { swipeSymbols }, set: { enabled in
                         swipeSymbols = enabled
                         KeyboardLayoutPreference.swipeSymbols = enabled
+                        previewState.swipeSymbols = enabled
+                        previewState.refreshBottomHints()
                       }))
       .accessibilityIdentifier("appSwipeSymbolsSwitch")
       DesignDivider()
@@ -336,6 +355,8 @@ struct KeyboardLayoutSettingsView: View {
                       selection: Binding(get: { swipeSymbolsDirection }, set: { direction in
                         swipeSymbolsDirection = direction
                         KeyboardLayoutPreference.swipeSymbolsDirection = direction
+                        previewState.swipeSymbolsDirection = direction
+                        previewState.refreshBottomHints()
                       }),
                       sheetTitle: "滑动方向", identifier: "appSwipeSymbolsDirection")
       DesignDivider()
@@ -344,6 +365,7 @@ struct KeyboardLayoutSettingsView: View {
                       isOn: Binding(get: { letterCornerHints }, set: { enabled in
                         letterCornerHints = enabled
                         KeyboardLayoutPreference.letterCornerHints = enabled
+                        previewState.letterCornerHints = enabled
                       }))
       .accessibilityIdentifier("appLetterCornerHintsSwitch")
       DesignDivider()
@@ -363,6 +385,8 @@ struct KeyboardLayoutSettingsView: View {
                       isOn: Binding(get: { letterSwipeHint }, set: { enabled in
                         letterSwipeHint = enabled
                         KeyboardLayoutPreference.letterSwipeHint = enabled
+                        previewState.letterSwipeHint = enabled
+                        previewState.refreshBottomHints()
                       }))
       .accessibilityIdentifier("appLetterSwipeHintSwitch")
       DesignDivider()
@@ -482,23 +506,6 @@ struct KeyboardLayoutSettingsView: View {
     oneHandSidePad = saveFailed ? TouchOneHandedSidePanelPreference.load() == .numberPad : enabled
   }
 
-  private var resetGroup: some View {
-    DesignGroup(footer: "把这一页的间距、高度、中/英键、快捷符号、返回主键盘符号和分离式键盘恢复成默认值。") {
-      Button {
-        saveFailed = !KeyboardLayoutPreference.resetGeometry()
-        readPreferences()
-      } label: {
-        Text("恢复默认").font(.system(size: 17)).foregroundStyle(MetasequoiaTheme.danger)
-          .padding(.vertical, 8)
-          .padding(.horizontal, 20)
-          .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(PressFillButtonStyle())
-      .accessibilityIdentifier("appResetKeyboardSettings")
-    }
-  }
-
   private var moreGroup: some View {
     DesignGroup(title: "更多") {
       // 嵌入分段容器时，候选栏和工具栏已经是同级分段，不再重复列两条跳转。
@@ -581,6 +588,8 @@ struct KeyboardLayoutSettingsView: View {
       shuangpinLayout = TouchShuangpinLayoutPreference.layout(in: MetasequoiaInputSessionBridge.loadSharedPreferences())
     } else {
       shuangpinLayout = next
+      // 26 / 14 / 18 键换了，预览的字母格要跟着换；重置后 reload 会按新布局重算键面类型。
+      previewState.resetKindToCurrent()
     }
   }
 
@@ -591,6 +600,7 @@ struct KeyboardLayoutSettingsView: View {
       wubiLayout = TouchWubiLayoutPreference.layout(in: MetasequoiaInputSessionBridge.loadSharedPreferences())
     } else {
       wubiLayout = next
+      previewState.resetKindToCurrent()
     }
   }
 
@@ -786,19 +796,37 @@ private enum KeySoundPackPreview {
   }
 }
 
-/// 点预览图字母键后弹出的底部 Sheet 的标识：一个小写字母，满足 `.sheet(item:)` 的 `Identifiable`。
+/// 点预览图按键后弹出的底部 Sheet 的标识：26 键是一个小写字母，14/18 键是一组字母（`fourteen:qw`）。
+/// 滑动和长按配置都按 `preferenceKey` 存在同一张表里，26 键的表键就是那个字母。
 private struct LetterSwipeSheetTarget: Identifiable {
-  let letter: String
-  var id: String { letter }
+  /// 偏好表键：26 键是小写字母，14/18 键是 `fourteen:qw` 这类网格键。
+  let preferenceKey: String
+  /// 标题里的键名：「X」「QW」。
+  let keyTitle: String
+  /// 这个键的角标符号，选项里显示成真实符号；26 键取 `LetterHintSymbols`，14/18 键取每键的 `cornerHint`。
+  let symbol: String?
+  /// 长按默认清单：26 键是声调表，14/18 键没有默认（空），不配就什么都不弹。
+  let defaultHold: [String]
+  var id: String { preferenceKey }
+
+  /// 26 键的一个字母。
+  static func letter(_ letter: String) -> Self {
+    Self(preferenceKey: letter, keyTitle: letter.uppercased(), symbol: LetterHintSymbols.hint(for: letter),
+         defaultHold: LetterHoldPreference.defaults(letter: letter, chinese: true, shifted: false))
+  }
+
+  /// 14/18 键的一格（可能两个字母）。
+  static func grid(_ key: FourteenKeyLayout.Key) -> Self {
+    Self(preferenceKey: key.gestureKey, keyTitle: key.face, symbol: key.cornerHint, defaultHold: [])
+  }
 }
 
-/// 一个字母键的编辑页：上滑、下滑各一个动作选择（选「自定义文本」时就地填），加上长按弹出的字符清单。
+/// 一个按键的编辑页：上滑、下滑各一个动作选择（选「自定义文本」时就地填），加上长按弹出的字符清单。
+/// 26 键按字母进来，14/18 键按一格（可能两个字母）进来，配置都按 `target.preferenceKey` 存同一张表。
 /// 滑动每次选择立刻写进 App Group；长按清单按「保存」写入，留空表示这个键不弹。
-/// 作为底部 Sheet 弹出（点预览图字母键进入），不再是独立的导航页。
+/// 作为底部 Sheet 弹出（点预览图按键进入），不再是独立的导航页。
 private struct LetterSwipeKeyEditorSheet: View {
-  let letter: String
-  /// 默认长按清单按中文键盘给（本页是中文键盘的设置）；英文另有更全的一份。
-  let chinese: Bool
+  let target: LetterSwipeSheetTarget
   @State private var up: LetterSwipeBinding
   @State private var down: LetterSwipeBinding
   /// 长按清单按字素连着写，保存时拆开；留空保存就是这个键不弹，长按回到输入角标。
@@ -809,22 +837,21 @@ private struct LetterSwipeKeyEditorSheet: View {
   /// 有输入框在编辑：键盘已经占掉下半屏，面板跟着升到全屏，输入框不会被压在下面。
   @FocusState private var typing: Bool
 
-  init(letter: String, chinese: Bool = true) {
-    self.letter = letter
-    self.chinese = chinese
-    _up = State(initialValue: LetterSwipePreference.binding(letter: letter, direction: .up))
-    _down = State(initialValue: LetterSwipePreference.binding(letter: letter, direction: .down))
+  init(target: LetterSwipeSheetTarget) {
+    self.target = target
+    _up = State(initialValue: LetterSwipePreference.binding(key: target.preferenceKey, direction: .up))
+    _down = State(initialValue: LetterSwipePreference.binding(key: target.preferenceKey, direction: .down))
     // 没配过的键把默认清单填进去，用户能直接看出长按会弹什么；改完保存就成了这个键的固定清单。
-    _holdText = State(initialValue: (LetterHoldPreference.stored(letter: letter)
-      ?? LetterHoldPreference.defaults(letter: letter, chinese: chinese, shifted: false)).joined())
+    _holdText = State(initialValue: (LetterHoldPreference.stored(key: target.preferenceKey)
+      ?? target.defaultHold).joined())
   }
 
   /// 默认清单只用来回填输入框和「恢复默认」；中文键盘页给 a/e/i/o/u 的声调，英文那份另含 ê 与 v/n/m。
   private var defaultHoldText: String {
-    LetterHoldPreference.defaults(letter: letter, chinese: chinese, shifted: false).joined()
+    target.defaultHold.joined()
   }
 
-  private var symbol: String? { LetterHintSymbols.hint(for: letter) }
+  private var symbol: String? { target.symbol }
   private var options: [DesignOption<LetterSwipeAction>] {
     LetterSwipeAction.allCases.map {
       DesignOption(title: $0.title(symbol: symbol), value: $0, identifier: "letterSwipeAction_\($0.rawValue)")
@@ -834,7 +861,7 @@ private struct LetterSwipeKeyEditorSheet: View {
   /// 按字素拆开交给共享层规范化（单字素、去重、最多 10 项），回显结果；空文本存空数组，表示这个键不弹。
   private func saveHoldOptions() {
     let options = holdText.map(String.init)
-    LetterHoldPreference.set(options, letter: letter)
+    LetterHoldPreference.set(options, key: target.preferenceKey)
     holdText = LetterHoldPreference.normalize(options).joined()
   }
 
@@ -842,13 +869,13 @@ private struct LetterSwipeKeyEditorSheet: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 24) {
-          DesignGroup(title: "\(letter.uppercased()) 键",
+          DesignGroup(title: "\(target.keyTitle) 键",
                       info: "两个方向各一个动作，选「无」表示这个方向不接；「滑动输入符号」关着时滑动不生效。长按弹出哪些字符在下面单独设置。") {
             DesignSelectRow(title: "上滑", options: options, selection: $up.action,
                             sheetTitle: "上滑动作", identifier: "letterSwipeUpPicker",
                             onSelect: { action in
                               up.action = action
-                              LetterSwipePreference.set(up, letter: letter, direction: .up)
+                              LetterSwipePreference.set(up, key: target.preferenceKey, direction: .up)
                             })
             if up.action == .text {
               DesignDivider()
@@ -859,7 +886,7 @@ private struct LetterSwipeKeyEditorSheet: View {
                             sheetTitle: "下滑动作", identifier: "letterSwipeDownPicker",
                             onSelect: { action in
                               down.action = action
-                              LetterSwipePreference.set(down, letter: letter, direction: .down)
+                              LetterSwipePreference.set(down, key: target.preferenceKey, direction: .down)
                             })
             if down.action == .text {
               DesignDivider()
@@ -867,17 +894,17 @@ private struct LetterSwipeKeyEditorSheet: View {
             }
           }
           DesignGroup(title: "长按弹出",
-                      info: "按住 \(letter.uppercased()) 键半秒弹出这些字符，点一项上屏。留空保存表示这个键不弹，长按仍输入角标；默认只列拼音声调（中文 a/e/i/o/u，英文另有 ê 与 v/n/m），没有声调的键默认不弹。最多 10 个单字符。") {
+                      info: "按住 \(target.keyTitle) 键半秒弹出这些字符，点一项上屏。留空保存表示这个键不弹，长按仍输入角标；默认只列拼音声调（中文 a/e/i/o/u，英文另有 ê 与 v/n/m），没有声调的键默认不弹。最多 10 个单字符。") {
             VStack(alignment: .leading, spacing: 8) {
               TextField("留空则不弹", text: $holdText)
                 .textFieldStyle(.roundedBorder)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .accessibilityLabel("\(letter.uppercased()) 键长按选项")
+                .accessibilityLabel("\(target.keyTitle) 键长按选项")
                 .accessibilityIdentifier("letterHoldOptionsField")
               HStack {
                 Button("恢复默认") {
-                  LetterHoldPreference.clear(letter: letter)
+                  LetterHoldPreference.clear(key: target.preferenceKey)
                   holdText = defaultHoldText
                 }
                 .font(.system(size: 15))
@@ -895,9 +922,9 @@ private struct LetterSwipeKeyEditorSheet: View {
           }
           DesignGroup {
             Button {
-              LetterSwipePreference.clear(letter: letter)
-              up = LetterSwipePreference.binding(letter: letter, direction: .up)
-              down = LetterSwipePreference.binding(letter: letter, direction: .down)
+              LetterSwipePreference.clear(key: target.preferenceKey)
+              up = LetterSwipePreference.binding(key: target.preferenceKey, direction: .up)
+              down = LetterSwipePreference.binding(key: target.preferenceKey, direction: .down)
             } label: {
               Text("恢复滑动默认")
                 .font(.system(size: 17))
@@ -913,7 +940,7 @@ private struct LetterSwipeKeyEditorSheet: View {
         .padding(.bottom, 32)
       }
       .designCanvasBackground()
-      .navigationTitle("\(letter.uppercased()) 键")
+      .navigationTitle("\(target.keyTitle) 键")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } } }
     }
@@ -929,7 +956,7 @@ private struct LetterSwipeKeyEditorSheet: View {
       get: { binding.wrappedValue.text ?? "" },
       set: { text in
         binding.wrappedValue.text = text
-        LetterSwipePreference.set(binding.wrappedValue, letter: letter, direction: direction)
+        LetterSwipePreference.set(binding.wrappedValue, key: target.preferenceKey, direction: direction)
       }))
       .textFieldStyle(.roundedBorder)
       .autocorrectionDisabled()

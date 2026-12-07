@@ -777,7 +777,12 @@ enum LetterSwipePreference {
 
   /// 用户单独存过的那条配置；没存过时为 nil。
   static func stored(letter: String, direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding? {
-    all[letter.lowercased()]?[directionKey(direction)]
+    stored(key: letter, direction: direction)
+  }
+
+  /// 按表键取一条配置：`key` 是单个小写字母（26 键）或 `fourteen:qw` 这类网格键（14/18 键）。
+  static func stored(key: String, direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding? {
+    all[key.lowercased()]?[directionKey(direction)]
   }
 
   /// 用户存过的那条配置；没存过时为 nil。
@@ -787,29 +792,44 @@ enum LetterSwipePreference {
 
   /// 实际生效的配置：存过的用它，没存过的按「滑动方向」回落成角标。
   static func binding(letter: String, direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
-    if let chosen = configured(letter: letter, direction: direction) { return chosen }
+    binding(key: letter, direction: direction)
+  }
+
+  /// 按表键取实际生效的配置，语义与 `binding(letter:direction:)` 相同。
+  static func binding(key: String, direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
+    if let chosen = stored(key: key, direction: direction) { return chosen }
     return KeyboardLayoutPreference.swipeSymbolsDirection.covers(direction) ? .symbol : .none
   }
 
   /// 写入一条配置；`binding` 为 nil 时删掉这一条，回到默认。「无」要照原样存下去才压得住默认的角标，
   /// 不能当成没配过：用户把上滑改成「无」时，默认回落会让它又变回角标。
   static func set(_ binding: LetterSwipeBinding?, letter: String, direction: KeyboardLayoutPreference.SwipeDirection) {
+    set(binding, key: letter, direction: direction)
+  }
+
+  /// 按表键写入一条配置，语义与 `set(_:letter:direction:)` 相同。
+  static func set(_ binding: LetterSwipeBinding?, key: String, direction: KeyboardLayoutPreference.SwipeDirection) {
     var table = all
-    let letter = letter.lowercased()
-    var directions = table[letter] ?? [:]
+    let key = key.lowercased()
+    var directions = table[key] ?? [:]
     if let binding {
       directions[directionKey(direction)] = binding
     } else {
       directions.removeValue(forKey: directionKey(direction))
     }
-    if directions.isEmpty { table.removeValue(forKey: letter) } else { table[letter] = directions }
+    if directions.isEmpty { table.removeValue(forKey: key) } else { table[key] = directions }
     write(table)
   }
 
   /// 恢复一个键的两个方向。
   static func clear(letter: String) {
+    clear(key: letter)
+  }
+
+  /// 按表键恢复两个方向。
+  static func clear(key: String) {
     var table = all
-    table.removeValue(forKey: letter.lowercased())
+    table.removeValue(forKey: key.lowercased())
     write(table)
   }
 
@@ -826,7 +846,13 @@ enum LetterSwipePreference {
   /// 从已读出的表里取一条，语义与 `binding(letter:direction:)` 相同。
   static func binding(in table: [String: [String: LetterSwipeBinding]], letter: String,
                       direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
-    if let stored = table[letter.lowercased()]?[directionKey(direction)] { return stored }
+    binding(in: table, key: letter, direction: direction)
+  }
+
+  /// 从已读出的表里按表键取一条，语义同上；14/18 键传 `fourteen:qw` 这类网格键。
+  static func binding(in table: [String: [String: LetterSwipeBinding]], key: String,
+                      direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeBinding {
+    if let stored = table[key.lowercased()]?[directionKey(direction)] { return stored }
     return KeyboardLayoutPreference.swipeSymbolsDirection.covers(direction) ? .symbol : .none
   }
 
@@ -871,14 +897,25 @@ enum LetterHoldPreference {
 
   /// 用户给这个键存过的选项；没存过时为 nil（跟随默认）。空数组表示这个键不弹，长按回到输入角标。
   static func stored(letter: String) -> [String]? {
-    all[letter.lowercased()]
+    stored(key: letter)
+  }
+
+  /// 按表键取用户存过的选项：单个字母（26 键）或 `fourteen:qw` 这类网格键（14/18 键）。
+  static func stored(key: String) -> [String]? {
+    all[key.lowercased()]
   }
 
   /// 这个键长按实际要弹的选项；空表示不弹，按键回落到「长按输入角标」。
   static func options(letter: String, chinese: Bool, shifted: Bool) -> [String] {
+    options(key: letter, chinese: chinese, shifted: shifted)
+  }
+
+  /// 按表键取长按实际要弹的选项。14/18 键没有默认清单（`defaults` 对多字母返回空），
+  /// 所以不配就什么都不弹，与「默认无」一致。
+  static func options(key: String, chinese: Bool, shifted: Bool) -> [String] {
     guard enabled else { return [] }
-    if let stored = stored(letter: letter) { return normalize(stored) }
-    return defaults(letter: letter, chinese: chinese, shifted: shifted)
+    if let stored = stored(key: key) { return normalize(stored) }
+    return defaults(letter: key, chinese: chinese, shifted: shifted)
   }
 
   /// 没有自定义时的默认选项：**只列拼音声调**。
@@ -911,15 +948,25 @@ enum LetterHoldPreference {
 
   /// 写入一个键的选项；空数组照原样存下去表示「不弹」，不能被当成没配过。
   static func set(_ options: [String], letter: String) {
+    set(options, key: letter)
+  }
+
+  /// 按表键写入选项，语义与 `set(_:letter:)` 相同；14/18 键传 `fourteen:qw` 这类网格键。
+  static func set(_ options: [String], key: String) {
     var table = all
-    table[letter.lowercased()] = normalize(options)
+    table[key.lowercased()] = normalize(options)
     write(table)
   }
 
   /// 恢复一个键的默认选项。
   static func clear(letter: String) {
+    clear(key: letter)
+  }
+
+  /// 按表键恢复默认选项。
+  static func clear(key: String) {
     var table = all
-    table.removeValue(forKey: letter.lowercased())
+    table.removeValue(forKey: key.lowercased())
     write(table)
   }
 

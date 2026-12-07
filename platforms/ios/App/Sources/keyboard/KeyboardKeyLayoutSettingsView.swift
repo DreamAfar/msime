@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 「键盘 › 按键布局」：26 键、14 键与 18 键、9 键三类键面各选一种底行样式，26 键另有「26 键「符」与「123」互换」开关，每一类都有「中/英键放在空格左边」开关（三类是同一个偏好），9 键另有「九键左侧符号」一行，接着是「数字键盘」一组（空格在右列、0 右边或 0 左边，没选过时选中 iOS 原来的「空格在 0 右边」，再加「数字键盘左侧符号」一行），外加顶部数字行开关，对应共享偏好 `touch_twenty_six_key_style`、`touch_fourteen_key_style`、`touch_nine_key_style`、`touch_twenty_six_symbol_first`、`touch_language_key_side`、`touch_nine_key_sidebar_symbols`、`touch_number_pad_space`、`touch_nine_key_digit_sidebar_symbols` 与 `touch_number_row`（`TouchKeyLayoutStyle`）。三端同一套选项和画法，见 .agents/notes/implemented/feature/2026-10-27-touch-key-layout-styles.md、2026-10-29-touch-symbol-first-and-number-pad-space.md、2026-10-29-key-layout-page-redesign.md、2026-10-29-nine-key-sidebar-shared.md 与 2026-10-29-language-key-left-of-space.md。
 ///
-/// 自上而下：键盘页四分段共用的预览头（`KeyboardPreviewPane`，与「标准」不同的键按 `TouchKeyLayoutKind.highlightedSlots` 描强调色）、容器传入的分段控件、样式卡片——卡片里先是键面类型胶囊（`TouchKeyLayoutKind`，只有一类时不画），接着样式胶囊和当前样式的说明（没有副作用的样式不画这一行），之后是开关：26 键先是「符」与「123」互换，每类都有「中/英键放在空格左边」，9 键再接「九键左侧符号」导航行（右侧是当前表的摘要）；样式卡片下面是「数字键盘」一组，选项是同一套等宽胶囊、说明在胶囊下方、再下面是「数字键盘左侧符号」导航行，不画预览，本版本提供任一类键面时都列出；最下面单独一组是顶部数字行开关。两张符号表的编辑页是 `NineKeySidebarEditorView`。键面类型胶囊默认停在用户当前在用的中文键盘那一类；切换只换预览（四个分段一起换）和样式按钮，不写偏好。本版本不提供的键面类型不列进胶囊，既没有中文 26 键也没有 14/18 键时不列顶部数字行开关（`TouchKeyLayoutOffering`）。改动只写刚选的那一项，键盘下次出现或重载文档时当场换上，不打断正在组的字。
+/// 自上而下：键盘页四分段共用的预览头（`KeyboardPreviewPane`，与「标准」不同的键按 `TouchKeyLayoutKind.highlightedSlots` 描强调色）、容器传入的分段控件、样式卡片——卡片里先是键面类型胶囊（26 键、14 键、18 键、9 键分开列，只有一类时不画；14 键和 18 键共用一套样式），接着样式胶囊和当前样式的说明（没有副作用的样式不画这一行），之后是开关：26 键先是「符」与「123」互换，每类都有「中/英键放在空格左边」，9 键再接「九键左侧符号」导航行（右侧是当前表的摘要）；样式卡片下面是「数字键盘」一组，选项是同一套等宽胶囊、说明在胶囊下方、再下面是「数字键盘左侧符号」导航行，不画预览，本版本提供任一类键面时都列出；最下面单独一组是顶部数字行开关。两张符号表的编辑页是 `NineKeySidebarEditorView`。键面类型胶囊默认停在用户当前在用的中文键盘那一类（14 键、18 键按当前字母格选）；切换只换预览（四个分段一起换）和样式按钮，不写偏好。本版本不提供的键面类型不列进胶囊，既没有中文 26 键也没有 14/18 键时不列顶部数字行开关（`TouchKeyLayoutOffering`）。改动只写刚选的那一项，键盘下次出现或重载文档时当场换上，不打断正在组的字。
 struct KeyboardKeyLayoutSettingsView: View {
   /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
   var embedded = false
@@ -31,7 +31,7 @@ struct KeyboardKeyLayoutSettingsView: View {
         KeyboardPreviewPane(
           state: previewState,
           topStrip: previewState.toolbarItems.map { .toolbar($0) } ?? .reserved,
-          highlightedSlots: kind.highlightedSlots(style),
+          highlightedSlots: kind.highlightedSlots(style).union(hiddenSharesHighlight(kind)),
           highlightsSidebar: kind.highlightsSidebar(style),
           identifier: "keyLayoutKeyboardPreview")
       }
@@ -62,14 +62,90 @@ struct KeyboardKeyLayoutSettingsView: View {
     }
     .modifier(KeyboardPageChrome(embedded: embedded, title: "按键布局"))
     .reloadOnAppearAndActive(readPreferences)
+    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把页面上的样式和开关换成新值。
+    .onChange(of: previewState.resetRevision) { _, _ in readPreferences() }
+  }
+
+  /// 键面类型胶囊里的一项。14 键和 18 键分开列，与「中文键盘」里两个方案分开显示一致；
+  /// 两类共用一套底行样式（真实键盘只有一个 14/18 键样式偏好），所以都映射到 `.letterGrid`。
+  private enum KindChoice: Hashable {
+    case twentySix, fourteen, eighteen, nine
+
+    var title: String {
+      switch self {
+      case .twentySix: "26 键"
+      case .fourteen: "14 键"
+      case .eighteen: "18 键"
+      case .nine: "9 键"
+      }
+    }
+
+    /// 标识符沿用原来的 `keyLayoutKind_*`：14 键仍是 `keyLayoutKind_14`，18 键新加 `keyLayoutKind_18`。
+    var identifier: String {
+      switch self {
+      case .twentySix: "keyLayoutKind_26"
+      case .fourteen: "keyLayoutKind_14"
+      case .eighteen: "keyLayoutKind_18"
+      case .nine: "keyLayoutKind_9"
+      }
+    }
+
+    var kind: TouchKeyLayoutKind {
+      switch self {
+      case .twentySix: .twentySixKey
+      case .fourteen, .eighteen: .letterGrid
+      case .nine: .nineKey
+      }
+    }
+
+    var grid: LetterKeyGrid? {
+      switch self {
+      case .fourteen: .fourteenKey
+      case .eighteen: .eighteenKey
+      default: nil
+      }
+    }
+  }
+
+  /// 本版本提供的键面类型胶囊，26 键、14 键、18 键、9 键按这个顺序。
+  private var kindChoices: [KindChoice] {
+    var choices: [KindChoice] = []
+    if offering.twentySixKey { choices.append(.twentySix) }
+    if offering.letterGrid { choices.append(contentsOf: [.fourteen, .eighteen]) }
+    if offering.nineKey { choices.append(.nine) }
+    return choices
+  }
+
+  /// 当前预览画的那一类；14/18 键再按字母格分。
+  private var selectedChoice: KindChoice? {
+    switch previewState.kind {
+    case .some(.twentySixKey): return .twentySix
+    case .some(.nineKey): return .nine
+    case .some(.letterGrid): return previewState.letterGrid == .eighteenKey ? .eighteen : .fourteen
+    case .none: return nil
+    }
   }
 
   /// 样式卡片里的键面类型胶囊：和下面的样式胶囊同一套画法，切换只换预览和本页的样式选项，不写偏好。
-  /// 标识符沿用原来的 `keyLayoutKind_*`，UITest 和测试目标里的断言都不用改。
-  private func kindPills(_ selected: TouchKeyLayoutKind) -> some View {
-    pills(offering.kinds, selected: selected, title: \.title,
+  private func kindPills(_ selected: KindChoice) -> some View {
+    pills(kindChoices, selected: selected, title: \.title,
           identifier: { $0.identifier }) { next in
-      previewState.selectKind(next)
+      previewState.selectKind(next.kind, grid: next.grid)
+    }
+  }
+
+  /// 三个「隐藏…」开关把份额并进空格，空格因此和标准不同：描一圈强调色，与「长空格」样式同一画法。
+  /// 被隐藏的键本身已经不画，描的是接收份额的空格；九键底行没有这些键，不描。
+  private func hiddenSharesHighlight(_ kind: TouchKeyLayoutKind) -> Set<TouchBottomRowLayout.Slot> {
+    switch kind {
+    case .twentySixKey:
+      let hidesPunctuation = style.twentySixKey != .commaPeriod && hidesPunctuationKey
+      let hidesSymbol = style.twentySixKey.drawsSymbols && hidesSymbolKey
+      return hidesLanguageKey || hidesPunctuation || hidesSymbol ? [.space] : []
+    case .letterGrid:
+      return hidesLanguageKey ? [.space] : []
+    case .nineKey:
+      return []
     }
   }
 
@@ -77,7 +153,7 @@ struct KeyboardKeyLayoutSettingsView: View {
   private func styleCard(_ kind: TouchKeyLayoutKind) -> some View {
     DesignCard {
       VStack(alignment: .leading, spacing: 14) {
-        if offering.kinds.count > 1 { kindPills(kind) }
+        if kindChoices.count > 1, let selected = selectedChoice { kindPills(selected) }
         // 当前样式的说明收进胶囊行末的「?」，没有说明的样式不画。
         HStack(spacing: 0) {
           stylePills(kind)

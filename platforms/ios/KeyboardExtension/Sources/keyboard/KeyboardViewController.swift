@@ -3926,6 +3926,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         self.countKeyPress(key.keyID)
         self.handleLetterGridCornerHint(hint)
       }
+      installLetterGridGestures(on: button, key: key)
       button.accessibilityHint = key.cornerHint.map { "沿设定方向滑动或长按输入 \($0)" }
       if grid == .eighteenKey {
         // 七个键一排，窄屏上两个字母的键面贴着键边；与 Android 的 12–22 自适应字号一样只缩小、不换行。
@@ -4091,6 +4092,83 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       (button as? KeyboardKeyButton)?.swipesCornerHint = swipeSymbolsEnabled
       (button as? KeyboardKeyButton)?.cornerHintSwipeDirection = swipeSymbolsDirection
       (button as? KeyboardKeyButton)?.cornerHintRequiresVerticalDominance = true
+    }
+  }
+
+  /// 给 14/18 键挂上逐键的上滑/下滑和长按清单，配置按 `gestureKey`（`fourteen:qw`）存在与 26 键同一张表里。
+  /// 上滑默认角标、下滑默认无，与 26 键同一条回落规则；两字母键的横滑选字母由
+  /// `EighteenKeySwipeGestureRecognizer` 另管，纵向滑动靠 `cornerHintRequiresVerticalDominance` 让开。
+  private func installLetterGridGestures(on button: UIButton, key: FourteenKeyLayout.Key) {
+    guard let button = button as? KeyboardKeyButton else { return }
+    button.swipeActions = { [weak self] direction in
+      self?.letterGridSwipeAction(for: key, direction: direction)
+    }
+    button.onSwipeAction = { [weak self] action, direction in
+      self?.performLetterGridSwipeAction(action, key: key, direction: direction)
+    }
+    button.holdOptions = { [weak self] in self?.letterGridHoldOptions(for: key) ?? [] }
+    button.onHoldOptions = { [weak self, weak button] _ in
+      guard let self, let button else { return }
+      self.showLetterGridHoldOptions(from: button, key: key)
+    }
+    button.holdSuppressed = { [weak self] in self?.hasComposition ?? false }
+    button.accessibilityCustomActions = [
+      UIAccessibilityCustomAction(name: "显示长按选项") { [weak self, weak button] _ in
+        guard let self, let button, !self.letterGridHoldOptions(for: key).isEmpty else { return false }
+        self.showLetterGridHoldOptions(from: button, key: key)
+        return true
+      },
+    ]
+  }
+
+  /// 这一键沿 `direction` 滑动要做什么；总开关关着、没配或配成「无」时返回 nil，这个方向不接。
+  private func letterGridSwipeAction(for key: FourteenKeyLayout.Key,
+                                     direction: KeyboardLayoutPreference.SwipeDirection) -> LetterSwipeAction? {
+    guard swipeSymbolsEnabled else { return nil }
+    let binding = LetterSwipePreference.binding(in: letterSwipeBindings, key: key.gestureKey, direction: direction)
+    guard binding.isActive else { return nil }
+    return binding.action
+  }
+
+  /// 14/18 键上下滑的动作：角标走和角标滑动同一条路（结束组字后按中文标点路由输入），
+  /// 其余动作与 26 键共用 `performSwipeAction`。
+  private func performLetterGridSwipeAction(_ action: LetterSwipeAction, key: FourteenKeyLayout.Key,
+                                            direction: KeyboardLayoutPreference.SwipeDirection) {
+    switch action {
+    case .symbol:
+      guard let hint = key.cornerHint else { return }
+      countKeyPress(key.keyID)
+      handleLetterGridCornerHint(hint)
+    case .text:
+      let text = LetterSwipePreference.binding(in: letterSwipeBindings, key: key.gestureKey,
+                                               direction: direction).trimmedText
+      guard !text.isEmpty else { return }
+      insertSwipeText(text)
+    default:
+      performSwipeAction(action)
+    }
+  }
+
+  /// 14/18 键此刻的长按清单；没配过时为空（默认不弹），长按回到输入角标。
+  private func letterGridHoldOptions(for key: FourteenKeyLayout.Key) -> [String] {
+    LetterHoldPreference.options(key: key.gestureKey, chinese: isChineseMode,
+                                 shifted: letterCaseState != .lowercase)
+  }
+
+  /// 14/18 键的长按菜单：选角标符号时走和角标滑动同一条路，其余按字面上屏。
+  private func showLetterGridHoldOptions(from button: UIButton, key: FourteenKeyLayout.Key) {
+    let options = letterGridHoldOptions(for: key)
+    guard !options.isEmpty else { return }
+    showKeyHoldOptions(from: button, options: options, identifierPrefix: "letterGridHoldOption",
+                       enablesSlideSelection: true) { [weak self] option in
+      guard let self else { return }
+      self.countKeyPress(key.keyID)
+      if option == key.cornerHint {
+        self.handleLetterGridCornerHint(option)
+      } else {
+        self.commitNineKeyHoldOption(option)
+        if !self.isChineseMode { self.refreshEnglishSuggestions() }
+      }
     }
   }
 

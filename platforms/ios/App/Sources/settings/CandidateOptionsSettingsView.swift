@@ -100,7 +100,7 @@ struct CandidateOptionsSettingsView: View {
         }
 
         DesignGroup(title: "字体") {
-          stepperRow("编码字号", value: "\(preeditSize)", binding: storedTop(CandidateFontPreference.preeditKey, $preeditSize),
+          stepperRow("编码字号", value: "\(preeditSize)", binding: preeditBinding,
                      in: CandidateFontPreference.preeditRange(tablet: tablet), identifier: "candidatePreeditFontSize") {
             Text("shui'shan").font(Font(CandidateFontPreference.font(
               .subheadline, scale: CGFloat(preeditSize) / CGFloat(CandidateFontPreference.defaultPreeditSize))))
@@ -220,6 +220,8 @@ struct CandidateOptionsSettingsView: View {
     }
     .modifier(KeyboardPageChrome(embedded: embedded, title: "候选栏"))
     .reloadOnAppearAndActive(reload)
+    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把字号、字体和候选内容换成新值。
+    .onChange(of: previewState.resetRevision) { _, _ in reload() }
   }
 
   private var sliderRange: ClosedRange<Double> {
@@ -333,6 +335,15 @@ struct CandidateOptionsSettingsView: View {
     }
   }
 
+  /// 编码字号：写偏好的同时把新值交给共享预览状态，候选行左侧的编码串当场跟着缩放。
+  private var preeditBinding: Binding<Int> {
+    let stored = storedTop(CandidateFontPreference.preeditKey, $preeditSize)
+    return Binding(get: { stored.wrappedValue }, set: { size in
+      stored.wrappedValue = size
+      previewState.preeditFontSize = size
+    })
+  }
+
   private func reload() {
     guard let preferences = MetasequoiaInputSessionBridge.loadSharedPreferences() else { return }
     previewPreferences = preferences
@@ -355,6 +366,7 @@ struct CandidateOptionsSettingsView: View {
     preeditSize = CandidateFontPreference.preeditSize(in: preferences, tablet: tablet)
     scalePercent = CandidateFontPreference.scalePercent(in: preferences)
     previewState.candidateFontSize = candidateSize
+    previewState.preeditFontSize = preeditSize
     previewState.stripScale = CGFloat(scalePercent) / 100
     fontFamily = preferences[CandidateFontPreference.familyKey] as? String ?? CandidateFontPreference.defaultFamily
     englishFamily = (preferences[CandidateFontPreference.englishFamilyKey] as? String).flatMap { $0.isEmpty ? nil : $0 }

@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 键盘页四个分段共用的预览状态。几何、键盘形态、工具栏顶栏和候选栏大小都放在这里，
-/// 四页的预览读同一份：在任一分段拖动、点键面类型或改样式，另外三页的预览跟着变。
+/// 键盘页四个分段共用的预览状态。几何、键盘形态、工具栏顶栏、候选栏和字母键提示都放在这里，
+/// 四页的预览读同一份：在任一分段拖动、点键面类型、改样式或开关，另外三页的预览跟着变。
 /// 单列一个文件而不是塞进 DesignKit：它读 `KeyboardLayoutPreference`、`CandidateFontPreference`
 /// 和 `KeyboardPreviewToolbarItem`（都在 SharedUI），而 DesignKit 也被只编 `SharedUI/core` 的
 /// 服务单测目标带着，放在一起会让那个目标找不到这些类型。
@@ -22,14 +22,16 @@ final class KeyboardPreviewState: ObservableObject {
   @Published var rowSpacing: Double = KeyboardLayoutPreference.rowSpacing
   /// 三个分段顶栏画的工具栏按钮，按键盘实际开关算；候选栏分段用自己的候选词行。
   @Published var toolbarItems: [KeyboardPreviewToolbarItem]?
-  /// 候选栏分段的候选词行：字号与「候选栏大小」都跟着候选栏页的滑块走。
+  /// 候选栏分段的候选词行：候选字号、编码字号和「候选栏大小」都跟着候选栏页的滑块走。
   @Published var candidateFontSize: Int = CandidateFontPreference.defaultCandidateSize
+  @Published var preeditFontSize: Int = CandidateFontPreference.defaultPreeditSize
   @Published var stripScale: CGFloat = 1
 
   /// 预览画哪一类键面。四个分段共用：在「布局样式」点了 9 键，另外三段也是 9 键，
   /// 切页不会一种键盘两种样子。`nil` 是本版本一类都不提供。
   @Published var kind: TouchKeyLayoutKind?
   /// 14/18 键画哪种字母格；键面类型不是 14/18 键时预览不画字母格。
+  /// 「布局样式」里 14 键和 18 键是两个胶囊，点的哪个由它记；两类的底行样式共用一套。
   @Published var letterGrid: LetterKeyGrid = .fourteenKey
   /// 当前方案决定九键双拼的空格后面有没有 0、要不要画顶部数字行。
   @Published var scheme: ChineseInputScheme = InputSchemePreference.scheme
@@ -37,8 +39,21 @@ final class KeyboardPreviewState: ObservableObject {
   @Published var hidesLanguage = KeyboardLayoutPreference.hideLanguageKey
   @Published var hidesPunctuation = KeyboardLayoutPreference.hidePunctuationKey
   @Published var hidesSymbol = KeyboardLayoutPreference.hideSymbolKey
-  /// 被单独改过上下滑动作的字母键 → 徽标短名；改完动作后调 `refreshBadges()` 重算。
-  @Published var letterBadges: [String: String] = [:]
+
+  /// 字母键右上角的角标、「显示下滑动作提示」和双拼键位提示。三个开关都由四个分段共用：
+  /// 在键盘页拨一下，四个分段的预览当场画上或收起，不必回到键盘里试。
+  @Published var letterCornerHints = KeyboardLayoutPreference.letterCornerHints
+  @Published var letterSwipeHint = KeyboardLayoutPreference.letterSwipeHint
+  @Published var swipeSymbols = KeyboardLayoutPreference.swipeSymbols
+  @Published var swipeSymbolsDirection = KeyboardLayoutPreference.swipeSymbolsDirection
+  @Published var shuangpinHintsEnabled = KeyboardLayoutPreference.shuangpinKeyHints
+  /// 当前双拼方案的键位提示表（引擎按方案生成）；全拼、五笔、九键和关掉提示时为空表。
+  @Published var shuangpinHints: [String: String] = [:]
+  /// 每个字母键底部那一行：双拼键位提示优先，其次下滑动作短名；两个都没有的键不写。
+  @Published var letterBottomHints: [String: String] = [:]
+  /// 「重置默认」每完成一次加一。四个分段在 `onChange` 里重读自己的偏好：勾选面板是在页面上盖一层弹出的，
+  /// 关掉时页面不会 `onAppear`，不重读就还留着重置前的开关、滑块和摘要。
+  @Published var resetRevision = 0
 
   /// 一次拖动只记起点，中间帧不发布；松手才保存。
   var dragBase: (height: Double, keySpacing: Double, rowSpacing: Double)?
@@ -72,7 +87,7 @@ final class KeyboardPreviewState: ObservableObject {
 
   // MARK: - 读写
 
-  /// 回前台或改完偏好后重读。工具栏项、键面类型和字母键徽标也在这里按文档算，四个分段共用。
+  /// 回前台或改完偏好后重读。工具栏项、键面类型和字母键提示也在这里按文档算，四个分段共用。
   func reload() {
     height = KeyboardLayoutPreference.heightAdjustment
     keySpacing = KeyboardLayoutPreference.keySpacing
@@ -81,17 +96,25 @@ final class KeyboardPreviewState: ObservableObject {
     scheme = InputSchemePreference.current(in: document).scheme
     let shuangpin = TouchShuangpinLayoutPreference.layout(in: document)
     let wubi = TouchWubiLayoutPreference.layout(in: document)
+    // 用户点过键面类型后（包括 14 键 / 18 键里的哪一个），回前台重读时不再拨回当前键盘那一类。
     if !kindPicked {
       kind = TouchKeyLayoutOffering.edition.initialKind(
         current: TouchKeyLayoutKind.of(scheme, shuangpinLayout: shuangpin, wubiLayout: wubi))
+      letterGrid = LetterKeyGrid.of(scheme, shuangpinLayout: shuangpin, wubiLayout: wubi) ?? .fourteenKey
     }
-    letterGrid = LetterKeyGrid.of(scheme, shuangpinLayout: shuangpin, wubiLayout: wubi) ?? .fourteenKey
     hidesLanguage = KeyboardLayoutPreference.hideLanguageKey
     hidesPunctuation = KeyboardLayoutPreference.hidePunctuationKey
     hidesSymbol = KeyboardLayoutPreference.hideSymbolKey
-    candidateFontSize = CandidateFontPreference.candidateSize(
-      in: document, tablet: UIDevice.current.userInterfaceIdiom == .pad)
+    letterCornerHints = KeyboardLayoutPreference.letterCornerHints
+    letterSwipeHint = KeyboardLayoutPreference.letterSwipeHint
+    swipeSymbols = KeyboardLayoutPreference.swipeSymbols
+    swipeSymbolsDirection = KeyboardLayoutPreference.swipeSymbolsDirection
+    shuangpinHintsEnabled = KeyboardLayoutPreference.shuangpinKeyHints
+    let tablet = UIDevice.current.userInterfaceIdiom == .pad
+    candidateFontSize = CandidateFontPreference.candidateSize(in: document, tablet: tablet)
+    preeditFontSize = CandidateFontPreference.preeditSize(in: document, tablet: tablet)
     stripScale = CandidateFontPreference.barScale(in: document)
+    shuangpinHints = Self.shuangpinHints(for: scheme)
     let layout = TouchKeyLayoutStyle.mirrored
     toolbarItems = KeyboardToolbarPreviewRow.items(
       TouchToolbarPreference(in: document),
@@ -99,13 +122,23 @@ final class KeyboardPreviewState: ObservableObject {
       scheme: TouchToolbarLocalPreference.scheme,
       hidden: TouchToolbarLocalPreference.hidden,
       keyLayout: layout)
-    refreshBadges()
+    refreshBottomHints()
+  }
+
+  /// 当前方案的键面提示表：只有双拼方案和粤语双拼有；全拼、五笔、九键等返回空表。
+  static func shuangpinHints(for scheme: ChineseInputScheme) -> [String: String] {
+    let profile = scheme == .cantoneseShuangpin ? "cantonese" : scheme.shuangpinProfile
+    guard let profile else { return [:] }
+    return MetasequoiaInputSessionBridge.shuangpinKeyHints(profile: profile)
   }
 
   /// 在「布局样式」点了键面类型：只换预览画哪一类，不写偏好。四个分段一起换。
-  func selectKind(_ next: TouchKeyLayoutKind) {
+  /// 14 键和 18 键是两个胶囊，`grid` 记点的哪一个；两类共用一套底行样式。
+  func selectKind(_ next: TouchKeyLayoutKind, grid: LetterKeyGrid? = nil) {
     kind = next
+    if next == .letterGrid, let grid { letterGrid = grid }
     kindPicked = true
+    refreshBottomHints()
   }
 
   /// 换了中文键盘：预览回到这个方案对应的那一类，不再停在「布局样式」里点过的那一类。
@@ -114,23 +147,23 @@ final class KeyboardPreviewState: ObservableObject {
     reload()
   }
 
-  /// 重算字母键徽标：只标单独存过上下滑动作的键，没改过的键不标，预览图保持干净。
-  func refreshBadges() {
-    var badges: [String: String] = [:]
+  /// 重算字母键底部那一行，规则与键盘一致：双拼键位提示优先，其次下滑动作的短名。
+  /// 角标（右上角）已经画了的键不在底部写第二次；下滑总开关关着时只剩双拼提示。
+  func refreshBottomHints() {
+    let hints = shuangpinHintsEnabled && !nineKey && visibleLetterGrid == nil ? shuangpinHints : [:]
+    var bottom: [String: String] = [:]
     for letter in LetterSwipePreference.letters {
-      var parts: [String] = []
-      for direction in [KeyboardLayoutPreference.SwipeDirection.up, .down] {
-        guard let binding = LetterSwipePreference.stored(letter: letter, direction: direction) else { continue }
-        // 角标动作直接写符号，其余写动作短名（如「复制」）；自定义文本写文本内容本身。
-        if binding.action == .text, !binding.trimmedText.isEmpty {
-          parts.append(binding.trimmedText)
-        } else {
-          parts.append(binding.action.shortTitle(symbol: LetterHintSymbols.hint(for: letter)))
-        }
+      if let hint = hints[letter.uppercased()], !hint.isEmpty {
+        bottom[letter] = hint
+        continue
       }
-      if !parts.isEmpty { badges[letter] = parts.joined(separator: " ") }
+      guard letterSwipeHint, swipeSymbols else { continue }
+      let stored = LetterSwipePreference.stored(letter: letter, direction: .down)
+      let binding = stored ?? (swipeSymbolsDirection.covers(.down) ? .symbol : .none)
+      guard binding.isActive, binding.action != .symbol else { continue }
+      bottom[letter] = binding.action.shortTitle()
     }
-    letterBadges = badges
+    letterBottomHints = bottom
   }
 
   /// 只写刚拖动的某一项，避免把后台里键盘改过的其余几何值盖掉。写不进去时调用方重读。

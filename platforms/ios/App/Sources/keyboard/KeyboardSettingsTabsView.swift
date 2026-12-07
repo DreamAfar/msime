@@ -18,6 +18,7 @@ struct KeyboardSettingsTabsView: View {
   }
 
   @State private var tab: Tab
+  @State private var showsReset = false
   @ObservedObject private var previewState = KeyboardPreviewState.shared
 
   init(initialTab: Tab = .layout) {
@@ -48,6 +49,14 @@ struct KeyboardSettingsTabsView: View {
     }
     .navigationTitle("键盘")
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      // 四段共用一套重置：勾哪段重置哪段，二次确认后才动偏好。
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("重置默认") { showsReset = true }
+          .accessibilityIdentifier("keyboardResetDefaults")
+      }
+    }
+    .sheet(isPresented: $showsReset) { KeyboardSettingsResetSheet() }
     .designCanvasBackground()
     .tint(MetasequoiaTheme.accent)
     // 进入和回到前台都重读一次共享预览状态：工具栏开关可能在键盘里改过，四个分段的顶栏要用最新的。

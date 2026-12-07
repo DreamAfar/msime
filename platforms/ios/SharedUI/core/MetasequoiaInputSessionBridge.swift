@@ -1945,6 +1945,26 @@ final class MetasequoiaInputSessionBridge: @unchecked Sendable {
     ((try? view()["nine_key_spellings"] as? [String]) ?? [])
   }
 
+  /// 不建会话取某个双拼方案的键面提示表，给设置页的键盘预览用。
+  ///
+  /// 提示表由引擎按方案生成（与键盘用的是同一个 C 接口），宿主不另存键位；方案名取自
+  /// `ChineseInputScheme.shuangpinProfile`，粤语双拼不是普通话方案、没有方案名，用保留名 `cantonese`。
+  /// 自定义方案的表在共享文档里，读不到就返回空表，预览不画提示。
+  static func shuangpinKeyHints(profile: String) -> [String: String] {
+    guard !profile.isEmpty else { return [:] }
+    if profile == "custom" {
+      let table = loadSharedPreferences()?[ShuangpinCustomLayout.tableKey] as? ShuangpinCustomLayout.Table
+      let keys = (try? shuangpinCustomLayout(profile: profile, table: table).keys) ?? []
+      return keys.reduce(into: [:]) { $0[$1.key] = $1.hint }
+    }
+    guard let data = profile.data(using: .utf8) else { return [:] }
+    let response = try? data.withUnsafeBytes { bytes -> Any in
+      try decode(msimeClientShuangpinKeyHints(
+        bytes.bindMemory(to: MSIMEByte.self).baseAddress, UInt(data.count)))
+    }
+    return (response as? [String: String]) ?? [:]
+  }
+
   /// Per-key double-pinyin hint text for the profile this session is running.
   ///
   /// The keymap is read out of the Engine rather than kept here. A host-side copy

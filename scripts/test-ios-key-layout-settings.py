@@ -53,24 +53,27 @@ class KeyLayoutSettingsContract(unittest.TestCase):
     def test_kind_pills_list_the_offered_kinds_and_start_on_the_current_keyboard(self):
         # 键面类型从页面顶部的独立分段改成样式卡片里的第一行胶囊：同一套等宽画法，只有一类时不画。
         card = member(self.source, "  private func styleCard(")
-        self.assertIn("if offering.kinds.count > 1 { kindPills(kind) }", card)
-        self.assertLess(card.index("kindPills(kind)"), card.index("stylePills(kind)"))
+        self.assertIn("if kindChoices.count > 1, let selected = selectedChoice { kindPills(selected) }", card)
+        self.assertLess(card.index("kindPills(selected)"), card.index("stylePills(kind)"))
         picker = member(self.source, "  private func kindPills(")
-        self.assertIn("pills(offering.kinds, selected: selected, title: \\.title,", picker)
+        self.assertIn("pills(kindChoices, selected: selected, title: \\.title,", picker)
         self.assertIn("identifier: { $0.identifier })", picker)
         # 切胶囊只换预览和样式选项，不写偏好。
         self.assertNotIn("save(", picker)
-        self.assertIn("previewState.selectKind(next)", picker)
+        self.assertIn("previewState.selectKind(next.kind, grid: next.grid)", picker)
+        # 14 键和 18 键分开列（与「中文键盘」里两个方案分开显示一致），共用一套底行样式。
+        self.assertIn("if offering.letterGrid { choices.append(contentsOf: [.fourteen, .eighteen]) }", self.source)
+        self.assertIn("case .fourteen, .eighteen: .letterGrid", self.source)
         # 类型放在共享状态里，四个分段一起换；初始值按当前键盘那一类，用户点过就不再拨回。
         state = (KEYBOARD.parent / "app/KeyboardPreviewState.swift").read_text()
         self.assertIn("TouchKeyLayoutOffering.edition.initialKind(", state)
         self.assertIn("if !kindPicked {", state)
         self.assertIn("func selectKind(", state)
-        self.assertIn("previewState.selectKind(next)", self.source)
+        self.assertIn("previewState.selectKind(next.kind, grid: next.grid)", self.source)
 
     def test_style_card_holds_the_kind_and_style_pills_and_the_current_styles_note(self):
         card = member(self.source, "  private func styleCard(")
-        kind_pills = card.index("kindPills(kind)")
+        kind_pills = card.index("kindPills(selected)")
         pills = card.index("stylePills(kind)")
         note = card.index("if let note = kind.note(style) {")
         self.assertLess(kind_pills, pills)
@@ -177,7 +180,7 @@ class KeyLayoutSettingsContract(unittest.TestCase):
     def test_nine_key_preview_highlights_a_custom_sidebar(self):
         # 9 键左侧符号栏用了自定义符号表时整栏描强调色：页面把 kind.highlightsSidebar(style) 交给共用预览头，
         # 键盘预览按九键字母层的符号表逐格描；底行「与标准不同」的键同样从这一页传进去。
-        self.assertIn("highlightedSlots: kind.highlightedSlots(style),", self.source)
+        self.assertIn("highlightedSlots: kind.highlightedSlots(style).union(hiddenSharesHighlight(kind)),", self.source)
         self.assertIn("highlightsSidebar: kind.highlightsSidebar(style),", self.source)
         pane = PANE.read_text()
         self.assertIn("highlightsSidebar: highlightsSidebar,", pane)
@@ -236,19 +239,73 @@ class LetterSwipePreviewContract(unittest.TestCase):
 
     def test_preview_keys_tap_opens_the_editor_sheet(self):
         # 预览图把每键徽标和点击回调交给 KeyboardSkinPreview，点字母键设一个编辑目标。
-        self.assertIn("onLetterTap: letterSwipeEditable ? { editingLetter = LetterSwipeSheetTarget(letter: $0) } : nil,", self.source)
+        self.assertIn("onLetterTap: letterSwipeEditable ? { editingLetter = .letter($0) } : nil,", self.source)
         pane = PANE.read_text()
-        self.assertIn("letterBadges: state.letterBadges,", pane)
-        self.assertIn(".sheet(item: $editingLetter, onDismiss: { previewState.refreshBadges() })", self.source)
-        self.assertIn("LetterSwipeKeyEditorSheet(letter: target.letter)", self.source)
+        self.assertIn("bottomHints: state.letterBottomHints,", pane)
+        self.assertIn(".sheet(item: $editingLetter, onDismiss: { previewState.refreshBottomHints() })", self.source)
+        self.assertIn("LetterSwipeKeyEditorSheet(target: target)", self.source)
         self.assertIn("private struct LetterSwipeSheetTarget: Identifiable", self.source)
         self.assertIn("private struct LetterSwipeKeyEditorSheet: View", self.source)
+
+    def test_letter_grid_keys_open_their_own_editor(self):
+        # 14/18 键也能点开逐键设置：预览里字母键可点（分词键和 ⌫ 不可），Sheet 按 `gestureKey` 存，
+        # 上滑默认角标、下滑默认无、长按默认空，与 26 键同一条回落规则。
+        self.assertIn("onLetterGridTap: letterGridEditable ? { editingLetter = .grid($0) } : nil,", self.source)
+        editable = member(self.source, "  private var letterGridEditable: Bool {")
+        self.assertIn("(swipeSymbols || letterHold) && previewState.visibleLetterGrid != nil", editable)
+        target = member(self.source, "  static func grid(_ key: FourteenKeyLayout.Key)")
+        self.assertIn("preferenceKey: key.gestureKey", target)
+        self.assertIn("symbol: key.cornerHint", target)
+        self.assertIn("defaultHold: []", target)
+        pane = PANE.read_text()
+        self.assertIn("var onLetterGridTap: ((FourteenKeyLayout.Key) -> Void)? = nil", pane)
+        self.assertIn("onLetterGridTap: onLetterGridTap,", pane)
+        skin = SKIN.read_text()
+        self.assertIn("var onLetterGridTap: ((FourteenKeyLayout.Key) -> Void)? = nil", skin)
+        self.assertIn("cell.contentShape(Rectangle()).onTapGesture { onLetterGridTap(keys[letterIndex]) }", skin)
+        layout = (ROOT / "platforms/ios/KeyboardExtension/Sources/input/FourteenKeyLayout.swift").read_text()
+        self.assertIn(
+            'var gestureKey: String { "\\(grid == .eighteenKey ? "eighteen" : "fourteen"):\\(letters)" }', layout)
+
+    def test_editing_letter_is_ringed_in_the_preview(self):
+        # 点开某个键的设置 Sheet 后，预览键盘在那一键外面描一圈强调色，别让人猜下面那张表说的是哪个键。
+        # 26 键传小写字母，14/18 键传 `gestureKey`，两者在预览里都比对同一个 `highlightedLetter`。
+        self.assertIn("highlightedLetter: editingLetter?.preferenceKey,", self.source)
+        pane = PANE.read_text()
+        self.assertIn("var highlightedLetter: String? = nil", pane)
+        self.assertIn("highlightedLetter: highlightedLetter,", pane)
+        skin = SKIN.read_text()
+        self.assertIn("var highlightedLetter: String? = nil", skin)
+        self.assertIn("highlighted: lower == highlightedLetter)", skin)
+        self.assertIn("editingRing(!isEdge && keys[letterIndex].gestureKey == highlightedLetter)", skin)
+        ring = member(skin, "  private func editingRing(")
+        self.assertIn("RoundedRectangle(cornerRadius: skin.cornerRadius, style: .continuous)", ring)
+        self.assertIn(".inset(by: -2)", ring)
+        self.assertIn(".strokeBorder(MetasequoiaTheme.accent, lineWidth: 2)", ring)
+
+    def test_editing_bottom_key_is_ringed_in_the_preview(self):
+        # 底行那几个能配上下滑的键（空格、中/英、符、表情、回车、标点、句号）点开后同样描一圈；
+        # 九键的底行两端（符和右侧大回车）不在 bottomRow 里，单独叠了这一圈。
+        self.assertIn("editingBottomKey: editingBottomKey)", self.source)
+        pane = PANE.read_text()
+        self.assertIn("var editingBottomKey: BottomKeySwipeKey? = nil", pane)
+        self.assertIn("editingSlot: editingBottomKey.map { slot(for: $0) },", pane)
+        reverse = member(pane, "  private func slot(for key: BottomKeySwipeKey)")
+        for key, slot in [("space", "space"), ("language", "language"), ("symbols", "symbols"),
+                          ("emoji", "emoji"), ("enter", "returnKey"), ("punctuation", "comma"),
+                          ("period", "period")]:
+            self.assertIn(f"case .{key}: .{slot}", reverse)
+        skin = SKIN.read_text()
+        self.assertIn("var editingSlot: TouchBottomRowLayout.Slot? = nil", skin)
+        self.assertIn("editingRing(key.slot == editingSlot)", skin)
+        self.assertIn("editingRing(symbols.slot == editingSlot)", skin)
+        self.assertIn("editingRing(enter.slot == editingSlot)", skin)
 
     def test_preview_bottom_keys_tap_opens_the_bottom_editor(self):
         # 预览图的底行也能点：空格、中/英、符、表情、回车、逗号、句号各打开自己那一行；
         # 123、地球和 0 不是可配的底行键，点了不响应。预览图报的是底行槽位，
         # 槽位到可配按键的映射在共用预览头里，四页点同一套键都进同一个编辑页。
-        self.assertIn("onBottomKeyTap: { editingBottomKey = $0 })", self.source)
+        self.assertIn("onBottomKeyTap: { editingBottomKey = $0 },", self.source)
         self.assertIn("BottomKeySwipeEditorSheet(key: key)", self.source)
         mapping = member(PANE.read_text(), "  private func bottomSwipeKey(for slot: TouchBottomRowLayout.Slot)")
         for slot, key in [("space", "space"), ("language", "language"), ("symbols", "symbols"),
@@ -266,30 +323,50 @@ class LetterSwipePreviewContract(unittest.TestCase):
         self.assertIn('DesignToggleRow(title: "长按弹出选项"', self.source)
         self.assertIn('.accessibilityIdentifier("appLetterHoldOptionsSwitch")', self.source)
         self.assertIn("LetterHoldPreference.enabled = enabled", self.source)
-        self.assertIn("LetterHoldPreference.set(options, letter: letter)", self.source)
+        self.assertIn("LetterHoldPreference.set(options, key: target.preferenceKey)", self.source)
         self.assertIn('accessibilityIdentifier("letterHoldOptionsField")', self.source)
         self.assertIn('accessibilityIdentifier("letterHoldSaveOptions")', self.source)
 
-    def test_badges_only_mark_customised_keys(self):
-        # 徽标存在共享状态里，值在改完动作后（Sheet 关闭）由 refreshBadges 重算，四页的预览图立即刷新。
+    def test_bottom_hints_follow_the_keyboard_rules(self):
+        # 字母键底部那一行与键盘一致：双拼键位提示优先，其次下滑动作短名；角标键不再写一次。
+        # 提示存在共享状态里，改完动作、拨开关后四页的预览当场刷新。
         state = (KEYBOARD.parent / "app/KeyboardPreviewState.swift").read_text()
-        self.assertIn("@Published var letterBadges: [String: String] = [:]", state)
-        refresh = member(state, "  func refreshBadges() {")
-        # 只从「单独存过」的配置取，没改过的键不标。
-        self.assertIn("for direction in [KeyboardLayoutPreference.SwipeDirection.up, .down]", refresh)
-        self.assertIn("LetterSwipePreference.stored(letter: letter, direction: direction)", refresh)
-        self.assertIn("letterBadges = badges", refresh)
-        # Sheet 关闭时重算，预览图立即反映刚才改的动作。
-        self.assertIn("onDismiss: { previewState.refreshBadges() }", self.source)
+        self.assertIn("@Published var letterBottomHints: [String: String] = [:]", state)
+        refresh = member(state, "  func refreshBottomHints() {")
+        self.assertIn("let hints = shuangpinHintsEnabled && !nineKey && visibleLetterGrid == nil ? shuangpinHints : [:]", refresh)
+        self.assertIn("if let hint = hints[letter.uppercased()], !hint.isEmpty {", refresh)
+        self.assertIn("guard letterSwipeHint, swipeSymbols else { continue }", refresh)
+        self.assertIn("LetterSwipePreference.stored(letter: letter, direction: .down)", refresh)
+        self.assertIn("guard binding.isActive, binding.action != .symbol else { continue }", refresh)
+        self.assertIn("letterBottomHints = bottom", refresh)
+        self.assertIn("onDismiss: { previewState.refreshBottomHints() }", self.source)
 
-    def test_preview_draws_no_shuangpin_hints(self):
-        # 预览图不画双拼键位提示：那是「双拼键位提示」开关自己的预览职责，避免和动作徽标抢空间。
-        # 只钉预览组件传给 KeyboardSkinPreview 的那一段，不含双拼提示相关参数。
+    def test_hidden_keys_highlight_the_space(self):
+        # 三个「隐藏…」开关把份额并进空格，空格因此与标准不同：描一圈强调色，与「长空格」同一画法。
+        highlight = member(KEY_LAYOUT_PAGE.read_text(), "  private func hiddenSharesHighlight(")
+        self.assertIn("return hidesLanguageKey || hidesPunctuation || hidesSymbol ? [.space] : []", highlight)
+        self.assertIn("return hidesLanguageKey ? [.space] : []", highlight)
+        self.assertIn("case .nineKey:", highlight)
+
+    def test_preview_draws_shuangpin_hints_before_swipe_hints(self):
+        # 四个分段画同一张键盘：形态、样式、隐藏项、角标和底部提示都由共享状态给，这一页只传交互。
         preview = member(self.source, "  private var preview: some View {")
-        self.assertNotIn("shuangpin", preview.lower())
-        # 四个分段画同一张键盘：形态、样式、隐藏项和徽标都由共享状态给，这一页只传交互。
         self.assertIn("state: previewState,", preview)
         self.assertIn("onLetterTap:", preview)
+        pane = PANE.read_text()
+        self.assertIn("letterCornerHints: state.letterCornerHints, bottomHints: state.letterBottomHints,", pane)
+        self.assertIn("preeditFontSize: state.preeditFontSize,", pane)
+        skin = SKIN.read_text()
+        # 双拼提示和下滑短名占同一行，由状态先算好；角标只按「显示字母键角标」画。
+        self.assertIn("let hint = letterCornerHints", skin)
+        self.assertIn("bottomHint: bottomHints?[lower]", skin)
+
+    def test_letter_grid_preview_draws_each_keys_own_corner_hint(self):
+        # 14/18 键的角标不能借 26 键的 LetterHintSymbols：每键有自己的一张表（14 键 QW→;、18 键 Q→;），
+        # 和键盘一样只按「显示字母键角标」画；第三排两端的分词键和 ⌫ 不是字母键，不画。
+        row = member(SKIN.read_text(), "  private func letterGridPreviewRow(")
+        self.assertIn("let cornerHint = !isEdge && letterCornerHints ? keys[letterIndex].cornerHint : nil", row)
+        self.assertIn("key(face, function: isEdge, hint: cornerHint, letterSpacing:", row)
 
     def test_swipe_direction_offers_up_down_and_both(self):
         # 「滑动方向」三个选项：上滑、下滑、上滑+下滑（.both）；说明整合了点预览图设动作的提示。

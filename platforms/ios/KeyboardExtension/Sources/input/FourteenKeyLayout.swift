@@ -52,6 +52,10 @@ enum FourteenKeyLayout {
 
     /// 打字统计里这一键的 id：14 键是 `FourteenQW`，18 键是 `EighteenWE`。
     var keyID: String? { grid == .eighteenKey ? TypingKeyID.eighteenKey(face) : TypingKeyID.fourteenKey(face) }
+
+    /// 逐键手势（上滑、下滑、长按清单）在偏好表里的键：`fourteen:qw`、`eighteen:we`。
+    /// 14 键和 18 键有同名字母键（M、V、L…），所以带网格前缀；26 键用单个字母，不会撞上。
+    var gestureKey: String { "\(grid == .eighteenKey ? "eighteen" : "fourteen"):\(letters)" }
   }
 
   /// 三排按键。第三排两端另有分词键和 ⌫，由键盘自己画。

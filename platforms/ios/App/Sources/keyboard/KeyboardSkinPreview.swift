@@ -36,13 +36,27 @@ struct KeyboardSkinPreview: View {
   var highlightedSlots: Set<TouchBottomRowLayout.Slot> = []
   /// 9 键左侧符号栏用了自定义符号表（与出厂不同）时，整栏每一格描强调色，取自 `TouchKeyLayoutKind.highlightsSidebar`。
   var highlightsSidebar: Bool = false
-  /// 每个字母键的动作徽标（如「下滑·粘贴」），画在键下方；只传被单独改过动作的键，其余键不标。为 nil 时不启用。
-  var letterBadges: [String: String]? = nil
+  /// 字母键右上角的角标符号（「显示字母键角标」）。四个分段都按这个开关画；皮肤缩略图不传，仍只画显式传入的数字角标。
+  /// 26 键取 `LetterHintSymbols`，14/18 键取每键自己的 `cornerHint` 表（两者符号不同，不能互相顶替）。
+  var letterCornerHints: Bool = false
+  /// 每个字母键底部那一行的提示（双拼键位提示优先，其次下滑动作短名）。为 nil 时不画，其余预览页的画法不变。
+  var bottomHints: [String: String]? = nil
+  /// 候选行左侧编码串的字号点数（「编码字号」）；nil 时沿用固定的文字样式。
+  var preeditFontSize: Int? = nil
   /// 点字母键的回调（参数是小写字母）；为 nil 时字母键不可点。仅 26 键字母层生效。
   var onLetterTap: ((String) -> Void)? = nil
+  /// 点 14/18 键的回调（参数是那一格的字母组，如 `qw`）；为 nil 时不可点。仅字母网格生效。
+  var onLetterGridTap: ((FourteenKeyLayout.Key) -> Void)? = nil
+  /// 正在编辑上下滑动或长按的那个键。26 键传小写字母，14/18 键传 `gestureKey`（`fourteen:qw`）：
+  /// 键盘设置页点开这一键的 Sheet 后，预览在它外面描一圈强调色，让人知道下面那张表说的是哪个键；
+  /// nil 时不描，其余页面和缩略图的画法不变。
+  var highlightedLetter: String? = nil
   /// 点底行键的回调（空格、中/英、符、表情、回车、逗号、句号）；为 nil 时底行不可点。
   /// 键盘页用它让「点预览图里的空格」直接打开空格的上滑/下滑设置，与点字母键同一套。
   var onBottomKeyTap: ((TouchBottomRowLayout.Slot) -> Void)? = nil
+  /// 正在编辑上下滑动或长按的那个底行键。键盘设置页点开这一格的 Sheet 后，预览在它外面描一圈强调色；
+  /// nil 时不描。与 `highlightedSlots`（「与标准不同」的反馈）是两回事，两种描边不会同时出现。
+  var editingSlot: TouchBottomRowLayout.Slot? = nil
   /// 候选行变体也照完整键盘画：底部的家指示条和「方案名 + 回车图标」的底行都画，顶栏高度和工具栏变体一样。
   /// 键盘页四个分段要画同一张键盘，只换顶栏，所以传 true；皮肤编辑器和 AI 皮肤按设计稿的缩略图画，保持 false。
   var fullDeviceBottom: Bool = false
@@ -147,7 +161,7 @@ struct KeyboardSkinPreview: View {
 
   private var candidateStrip: some View {
     HStack(spacing: 10) {
-      Text("ni hao").font(candidateHintFont)
+      Text("ni hao").font(preeditFont)
         .foregroundStyle(color(skin.accent))
       Text("你好").font(candidateWordFont(weight: .medium))
       Text("你号").font(candidateWordFont(weight: .regular))
@@ -170,6 +184,13 @@ struct KeyboardSkinPreview: View {
   private var candidateHintFont: Font {
     guard candidateFontSize != nil else { return .caption }
     return candidateWordFont(weight: .regular)
+  }
+
+  /// 候选行左侧的编码串按「编码字号」缩放，与候选词的「候选字号」分开；没传时沿用候选字号的画法。
+  private var preeditFont: Font {
+    guard let size = preeditFontSize else { return candidateHintFont }
+    let scale = CGFloat(size) / CGFloat(CandidateFontPreference.defaultPreeditSize) * stripScale
+    return Font(CandidateFontPreference.font(.caption, scale: scale))
   }
 
   /// 用皮肤配色画的空闲工具栏：品牌圆片，各项目等宽排列，最后是收起箭头。
@@ -296,9 +317,17 @@ struct KeyboardSkinPreview: View {
         let letterIndex = min(max(cellIndex - (index == 2 ? 1 : 0), 0), keys.count - 1)
         let letterWidth = varied ? unit * keyLayout.letterWidths.weight(for: keys[letterIndex].letters) : equalUnit
         let fixedWidth: CGFloat? = isEdge ? (varied ? edgeWidth : (eighteen ? equalUnit : equalEdgeWidth)) : letterWidth
-        key(face, function: isEdge, letterSpacing: !isEdge && face.count > 1 ? 2.4 : 0)
+        // 14/18 键的角标和 26 键一样按「显示字母键角标」画，符号取这一键自己的 `cornerHint` 表（14 键与 18 键各一张）；分词键和 ⌫ 不画。
+        let cornerHint = !isEdge && letterCornerHints ? keys[letterIndex].cornerHint : nil
+        let cell = key(face, function: isEdge, hint: cornerHint, letterSpacing: !isEdge && face.count > 1 ? 2.4 : 0)
           .frame(width: fixedWidth)
           .frame(maxHeight: .infinity)
+          .overlay { editingRing(!isEdge && keys[letterIndex].gestureKey == highlightedLetter) }
+        if !isEdge, let onLetterGridTap {
+          cell.contentShape(Rectangle()).onTapGesture { onLetterGridTap(keys[letterIndex]) }
+        } else {
+          cell
+        }
       }
       if index < 2 && varied && rest > 0 { Color.clear.frame(width: spacerWidth) }
     }
@@ -356,6 +385,7 @@ struct KeyboardSkinPreview: View {
           if let symbols = layer.bottomRow.first {
             bottomKey(symbols.slot).frame(height: Self.bottomRowHeight)
               .overlay { slotHighlight(symbols.slot) }
+              .overlay { editingRing(symbols.slot == editingSlot) }
           }
         }.frame(width: side)
         VStack(spacing: spacing) {
@@ -369,6 +399,7 @@ struct KeyboardSkinPreview: View {
           if let enter = layer.bottomRow.last {
             bottomKey(enter.slot).frame(height: rowHeight + spacing + Self.bottomRowHeight)
               .overlay { slotHighlight(enter.slot) }
+              .overlay { editingRing(enter.slot == editingSlot) }
           }
         }.frame(width: side)
       }
@@ -394,6 +425,7 @@ struct KeyboardSkinPreview: View {
         }
         .frame(width: unit * key.weight)
         .overlay { slotHighlight(key.slot) }
+        .overlay { editingRing(key.slot == editingSlot) }
       }
     }
     .frame(height: Self.bottomRowHeight)
@@ -466,34 +498,47 @@ struct KeyboardSkinPreview: View {
     HStack(spacing: CGFloat(layout.keySpacing)) {
       ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
         let lower = title.lowercased()
-        // 可点（按键布局页）时画真实符号；否则只画显式传入的数字角标，与原来的展示行为一致。
-        let hint = onLetterTap != nil
+        // 右上角：四个分段都按「显示字母键角标」画真实符号；皮肤页不传这个开关，仍只画显式传入的数字角标。
+        let hint = letterCornerHints
           ? LetterHintSymbols.hint(for: lower)
           : (hints.flatMap { index < $0.count ? $0[index] : nil })
-        let badge = letterBadges?[lower]
-        letterKey(title.uppercased(), hint: hint, badge: badge, letter: lower)
+        letterKey(title.uppercased(), hint: hint, bottomHint: bottomHints?[lower], letter: lower,
+                  highlighted: lower == highlightedLetter)
           .frame(width: keyWidth)
       }
     }
   }
 
-  /// 一个可选的字母键：角标画在右上角，动作徽标叠在键下方，点按回调。徽标和点击都只在提供时才生效。
+  /// 一个可选的字母键：角标画在右上角，底部一行提示（双拼键位或下滑动作）叠在键下方，点按回调。
+  /// 提示和点击都只在提供时才生效；四页共用同一份提示，切分段不会一种键盘两种键面。
+  /// `highlighted` 为真时（这个键的上下滑动/长按设置正开着）在键外描一圈强调色。
   @ViewBuilder
-  private func letterKey(_ title: String, hint: String?, badge: String?, letter: String) -> some View {
-    if let badge, onLetterTap != nil {
-      key(title, hint: hint)
-        .overlay(alignment: .bottom) {
-          Text(badge).font(.system(size: 8)).foregroundStyle(color(skin.secondary))
-            .lineLimit(1).minimumScaleFactor(0.6).padding(.bottom, 1)
+  private func letterKey(_ title: String, hint: String?, bottomHint: String?, letter: String,
+                         highlighted: Bool = false) -> some View {
+    let face = key(title, hint: hint)
+      .overlay(alignment: .bottom) {
+        if let bottomHint {
+          Text(bottomHint).font(.system(size: 8)).foregroundStyle(color(skin.secondary))
+            .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 1).padding(.bottom, 1)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onLetterTap?(letter) }
-    } else if onLetterTap != nil {
-      key(title, hint: hint)
-        .contentShape(Rectangle())
-        .onTapGesture { onLetterTap?(letter) }
+      }
+      .overlay { editingRing(highlighted) }
+    if let onLetterTap {
+      face.contentShape(Rectangle()).onTapGesture { onLetterTap(letter) }
     } else {
-      key(title, hint: hint)
+      face
+    }
+  }
+
+  /// 正在编辑的键（字母键或底行键）：往外让 2 点描一圈强调色，与底行「与标准不同」的描边同一画法，
+  /// 但让得少一些——字母键之间只有 3–6 点的键距，外扩太多会压到相邻键上。
+  @ViewBuilder
+  private func editingRing(_ active: Bool) -> some View {
+    if active {
+      RoundedRectangle(cornerRadius: skin.cornerRadius, style: .continuous)
+        .inset(by: -2)
+        .strokeBorder(MetasequoiaTheme.accent, lineWidth: 2)
+        .allowsHitTesting(false)
     }
   }
 
