@@ -50,8 +50,8 @@ extension KeyboardViewController {
   /// 两键只是镜像参考点，这次触摸已被扇形 pan 接管，不会触发它们本来的动作。
   /// 外沿收到键盘顶边留 8pt，内圈与分界半径由布局按外沿比例切。
   private func spaceArcFanGeometry() -> SpaceArcFanGeometry? {
-    guard let enter = returnKeys.first(where: { !$0.isHidden }),
-          let toggle = layoutToggleButton, !toggle.isHidden else { return nil }
+    let anchors = spaceArcFanAnchorKeys()
+    guard let enter = anchors.returnKey, let toggle = anchors.toggleKey, !toggle.isHidden else { return nil }
     let right = enter.convert(CGPoint(x: enter.bounds.midX, y: enter.bounds.minY), to: view)
     let left = toggle.convert(CGPoint(x: toggle.bounds.midX, y: toggle.bounds.minY), to: view)
     let bottom = max(right.y, left.y)

@@ -50,8 +50,8 @@ class SpaceArcFanContract(unittest.TestCase):
         # 圆心不再是空格中心：右手锚发送键、左手锚 123 键，两键上沿让扇环底边与空格顶部齐平。
         self.assertIn("let rightCenter: CGPoint", MENU)
         self.assertIn("let leftCenter: CGPoint", MENU)
-        self.assertIn("returnKeys.first(where: { !$0.isHidden })", HANDLER)
-        self.assertIn("layoutToggleButton, !toggle.isHidden", HANDLER)
+        self.assertIn("let anchors = spaceArcFanAnchorKeys()", HANDLER)
+        self.assertIn("anchors.returnKey, let toggle = anchors.toggleKey", HANDLER)
         self.assertIn("y: enter.bounds.minY", HANDLER)
         self.assertIn("y: toggle.bounds.minY", HANDLER)
         self.assertNotIn("space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY)", HANDLER)
@@ -182,14 +182,18 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertNotIn("UIImpactFeedbackGenerator(", HANDLER)
 
     def test_key_anchors_are_visible_to_the_extension(self):
-        # 圆心取发送键 / 123 键上沿，这两个属性在主文件和 extension 两个文件里，不能用 private。
-        self.assertIn("fileprivate var layoutToggleButton: UIButton?", CONTROLLER)
-        self.assertIn("fileprivate var returnKeys: [UIButton]", CONTROLLER)
-        # 不能只写 assertNotIn("private var ...")：fileprivate 里也含这段子串。
-        self.assertIsNone(re.search(r"(?<![A-Za-z])private var layoutToggleButton", CONTROLLER))
-        self.assertIsNone(re.search(r"(?<![A-Za-z])private var returnKeys", CONTROLLER))
-        self.assertIn("returnKeys.first(where: { !$0.isHidden })", HANDLER)
-        self.assertIn("layoutToggleButton, !toggle.isHidden", HANDLER)
+        # 圆心取发送键 / 123 键上沿。extension 在另一个文件，private / fileprivate 都访问不到
+        # （fileprivate 只限同一文件），因此由主文件提供 internal 的锚点方法。
+        self.assertIsNotNone(re.search(r"(?<![A-Za-z])private var layoutToggleButton", CONTROLLER))
+        self.assertIsNotNone(re.search(r"(?<![A-Za-z])private var returnKeys", CONTROLLER))
+        self.assertNotIn("fileprivate var layoutToggleButton", CONTROLLER)
+        self.assertNotIn("fileprivate var returnKeys", CONTROLLER)
+        self.assertIn("func spaceArcFanAnchorKeys() -> (returnKey: UIButton?, toggleKey: UIButton?)", CONTROLLER)
+        self.assertIn("returnKeys.first(where: { !$0.isHidden })", CONTROLLER)
+        self.assertNotIn("returnKeys", HANDLER)
+        self.assertNotIn("layoutToggleButton", HANDLER)
+        self.assertIn("let anchors = spaceArcFanAnchorKeys()", HANDLER)
+        self.assertIn("anchors.returnKey, let toggle = anchors.toggleKey", HANDLER)
 
     def test_release_commits_highlighted_cell_only(self):
         self.assertIn("let cell = spaceArcFan.cell(at: pan.location(in: view))", HANDLER)
