@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// 键盘工具栏：键盘顶部工具栏如何显示、上面放哪些功能，这些设置位于它们组成的工具栏预览下方。可从 键盘 → 更多 和搜索进入。
+/// 键盘工具栏：键盘顶部工具栏是否显示按钮、上面放哪些功能，这些设置位于它们组成的工具栏预览下方。可从 键盘 → 更多 和搜索进入。
 ///
-/// 与 Android 一样，显示方式以及常用语 / 输入方式两个开关属于本设备自己（`TouchToolbarLocalPreference`）；其他开关是共享的 `touch_toolbar`。
+/// 与 Android 一样，「显示工具栏按钮」以及常用语 / 输入方式两个开关属于本设备自己（`TouchToolbarLocalPreference`）；其他开关是共享的 `touch_toolbar`。
 struct KeyboardToolbarSettingsView: View {
   /// 嵌在键盘分段容器里时，导航标题和画布底色由容器统一提供。
   var embedded = false
@@ -45,11 +45,8 @@ struct KeyboardToolbarSettingsView: View {
       }
     }
 
-  /// 与 Android 提供的一致的显示方式：输入时显示和隐藏。不提供始终显示，因为打字时候选会占用工具栏那一行。
-  private static let displayModes = [
-    DesignOption(title: "输入时显示", value: false, identifier: "appToolbarShownWhileTyping"),
-    DesignOption(title: "隐藏", value: true, identifier: "appToolbarHidden"),
-  ]
+  /// 开关下方固定显示的说明，两态都读得到：说清打开会看到什么、关闭后键盘那一行留着做什么。
+  private static let visibilityFooter = "开启时，显示下方启用的按钮；关闭时，隐藏工具栏按钮，iOS 保留顶栏高度，输入时显示候选项。"
 
   var body: some View {
     VStack(spacing: 0) {
@@ -57,14 +54,15 @@ struct KeyboardToolbarSettingsView: View {
       if let tabBar { tabBar }
       ScrollView {
         VStack(spacing: 28) {
-          DesignGroup(title: "显示", footer: rowHidden ? "工具栏内容已隐藏；iOS 保留顶栏高度，候选栏会在输入时使用这一行。" : nil) {
-            DesignSelectRow(title: "显示方式", options: Self.displayModes,
-                            selection: Binding(get: { hidden }, set: { enabled in
-                              TouchToolbarLocalPreference.hidden = enabled
-                              hidden = enabled
-                              reload()
-                            }),
-                            sheetTitle: "显示方式", identifier: "appToolbarDisplayMode")
+          DesignGroup(title: "显示", footer: Self.visibilityFooter) {
+            // 开关直接表达「显示 / 不显示」：开 = 键盘画工具栏按钮（hidden = false，出厂默认），
+            // 关 = 隐藏。沿用同一份 hidden 偏好，键盘和预览读到的仍是同一个值。
+            DesignToggleRow(title: "显示工具栏按钮", isOn: Binding(get: { !hidden }, set: { enabled in
+              TouchToolbarLocalPreference.hidden = !enabled
+              hidden = !enabled
+              reload()
+            }))
+            .accessibilityIdentifier("appToolbarShownToggle")
           }
           DesignGroup(title: "按钮", footer: saveFailed ? SettingsSaveFailure.message : nil) {
             ForEach(Array(Self.rows.enumerated()), id: \.element.name) { index, row in
@@ -84,16 +82,14 @@ struct KeyboardToolbarSettingsView: View {
     }
     .modifier(KeyboardPageChrome(embedded: embedded, title: "键盘工具栏"))
     .reloadOnAppearAndActive(reload)
-    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把显示方式和按钮开关换成新值。
+    // 「重置默认」盖在本页上弹出，关掉时不会重新出现；重置完在这里把显示开关和按钮开关换成新值。
     .onChange(of: previewState.resetRevision) { _, _ in reload() }
   }
 
-  /// 预览工具栏上品牌键和收起键之间的按钮；nil 是键盘空闲时不显示工具栏内容（显示方式为「隐藏」，或者按钮全部关掉、只剩品牌键和收起键），26 键「长空格」时这一行总带着 符；显示方式为「隐藏」时 符 也不画，这一行只剩品牌和收起，与键盘的 `toolbarRowHidden` 一致（`KeyboardToolbarPreviewRow`）。
+  /// 预览工具栏上品牌键和收起键之间的按钮；nil 是键盘空闲时不显示工具栏内容（「显示工具栏按钮」关掉，或者按钮全部关掉、只剩品牌键和收起键），26 键「长空格」时这一行总带着 符；开关关掉时 符 也不画，这一行只剩品牌和收起，与键盘的 `toolbarRowHidden` 一致（`KeyboardToolbarPreviewRow`）。
   private var previewItems: [KeyboardPreviewToolbarItem]? {
     KeyboardToolbarPreviewRow.items(toolbar, phrases: phrases, scheme: scheme, hidden: hidden, keyLayout: keyLayout)
   }
-
-  private var rowHidden: Bool { previewItems == nil }
 
   /// 四页统一的键盘预览，顶栏按本页当前开关算：写偏好后 `reload` 会同步共享工具栏项。
   /// 键盘本身由共享状态给，和另外三个分段画的是同一张。

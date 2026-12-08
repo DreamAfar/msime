@@ -582,5 +582,44 @@ class SharedPreviewContract(unittest.TestCase):
         self.assertIn("CGSize(width: width, height: width / ratio)", canvas)
 
 
+class ToolbarVisibilityContract(unittest.TestCase):
+    def setUp(self):
+        self.page = (KEYBOARD / "KeyboardToolbarSettingsView.swift").read_text()
+        self.reset = (KEYBOARD / "KeyboardSettingsReset.swift").read_text()
+
+    def test_display_mode_picker_is_replaced_by_a_switch(self):
+        # 「显示方式」下拉在两态下都得多点一次才能看出含义，改成开关：开 = 显示、关 = 隐藏。
+        self.assertNotIn("DesignSelectRow", self.page)
+        self.assertNotIn("displayModes", self.page)
+        self.assertNotIn("appToolbarDisplayMode", self.page)
+        toggle = member(self.page, '      DesignToggleRow(title: "显示工具栏按钮"')
+        self.assertIn("Binding(get: { !hidden }, set: { enabled in", toggle)
+        self.assertIn("TouchToolbarLocalPreference.hidden = !enabled", toggle)
+        self.assertIn("hidden = !enabled", toggle)
+        self.assertIn(".accessibilityIdentifier(\"appToolbarShownToggle\")", toggle)
+
+    def test_footer_is_fixed_and_states_both_sides(self):
+        # 说明文字固定显示，不随开关有无：把打开和关闭各看到什么写在同一句里。
+        footer = member(self.page, "  private static let visibilityFooter =")
+        self.assertIn('"开启时，显示下方启用的按钮；关闭时，隐藏工具栏按钮，iOS 保留顶栏高度，输入时显示候选项。"', footer)
+        self.assertIn('footer: Self.visibilityFooter', self.page)
+        self.assertNotIn("rowHidden", self.page)
+
+    def test_buttons_group_is_greyed_when_switch_is_off(self):
+        # 关掉总开关后下方按钮不可用、整组置灰；开关开着时照常可点。
+        group = self.page[self.page.index('DesignGroup(title: "按钮"'):]
+        self.assertIn(".disabled(hidden)", group)
+        self.assertIn(".opacity(hidden ? 0.5 : 1)", group)
+
+    def test_reset_includes_the_visibility_switch(self):
+        # 工具栏这一组重置时连同显示开关一起还原：开关用的 hiddenKey 就在 TouchToolbarLocalPreference.keys 里。
+        local = member(self.reset, "    case .toolbar:\n      return TouchToolbarLocalPreference.keys")
+        self.assertIn("return TouchToolbarLocalPreference.keys", local)
+        self.assertIn('"显示工具栏按钮开关和工具栏上的按钮"', self.reset)
+        preference = (KEYBOARD.parents[2] / "SharedUI/preferences/TouchToolbarPreference.swift").read_text()
+        self.assertIn('hiddenKey = "keyboard.toolbar.hidden"', preference)
+        self.assertIn("keys: [String] { [phrasesKey, schemeKey, hiddenKey] }", preference)
+
+
 if __name__ == "__main__":
     unittest.main()

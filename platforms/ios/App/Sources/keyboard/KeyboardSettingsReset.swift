@@ -28,7 +28,7 @@ enum KeyboardSettingsResetScope: String, CaseIterable, Identifiable {
     case .candidate:
       "候选与编码字号、字体、候选栏大小、每页候选数和候选内容；不动云候选服务"
     case .toolbar:
-      "显示方式和工具栏上的按钮"
+      "显示工具栏按钮开关和工具栏上的按钮"
     }
   }
 
