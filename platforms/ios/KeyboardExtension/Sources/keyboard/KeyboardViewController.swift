@@ -444,7 +444,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   var backspaceSwipe: BackspaceSwipeDeletion?
   /// 按住 ⌫ 上滑清空的进度（`BackspaceClearSwipe`）；没有在上滑时为 nil。手势在 `KeyboardViewController+BackspaceSwipe.swift`。
   var backspaceClear: BackspaceClearSwipe?
-  /// 空格弧形上滑的两层四格扇形菜单；手势在 `KeyboardViewController+SpaceArcFan.swift`，几何与绘制在 `SpaceArcFanMenu.swift`。
+  /// 空格弧形上滑的两层五格扇形菜单；手势在 `KeyboardViewController+SpaceArcFan.swift`，几何与绘制在 `SpaceArcFanMenu.swift`。
   let spaceArcFan = SpaceArcFanMenuController()
   /// 键盘自己记下的最近一次批量删除，供滑动撤销整段写回。单个 ⌫ 点按不记，交给宿主撤销栈。
   private var lastUndoDeletion: KeyboardUndoDeletion?
@@ -4845,7 +4845,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 空格扇形菜单落格后执行动作：八格都走键盘里已有的函数，不另造上屏路径。
+  /// 空格扇形菜单落格后执行动作：十格都走键盘里已有的函数，不另造上屏路径。
   /// 由 `KeyboardViewController+SpaceArcFan.swift` 调用。
   func performSpaceArcFanAction(_ action: SpaceArcFanActionKind) {
     switch action {
@@ -4853,10 +4853,16 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     case .copy: copySelectedText(cutting: false)
     case .paste: pasteClipboardText()
     case .selectAll: selectAllDocumentText()
+    case .aiAssist:
+      closeKeyboardPicker()
+      showKeyboardAI()
     case .cut: copySelectedText(cutting: true)
     case .phrases: showPhrasesPanel()
     case .clipboard: showClipboardHistory()
     case .emoji: showEmojiPicker()
+    case .language:
+      countKeyPress(TypingKeyID.language)
+      toggleInputMode()
     }
   }
 
@@ -6963,12 +6969,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// 底行的回车、iPad 第二排字母上的回车（`TabletLetterLayout`）和九键「右侧大回车」的回车（`tallReturnKey`）；同一时间只显示其中一个，键面相同。
   private var returnKeys: [UIButton] {
     [enterButton, tabletReturnKey, tallReturnKey].compactMap { $0 }
-  }
-
-  /// 供 `KeyboardViewController+SpaceArcFan.swift` 取左右镜像圆心（发送键 / 123 键上沿）。
-  /// 两个按钮属性保持 private，只把这一对锚点暴露给同模块的另一个文件。
-  func spaceArcFanAnchorKeys() -> (returnKey: UIButton?, toggleKey: UIButton?) {
-    (returnKeys.first(where: { !$0.isHidden }), layoutToggleButton)
   }
 
   private func applyLearningPreferences() {

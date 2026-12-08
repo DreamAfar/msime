@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 「键盘设置 → 扇形菜单」：空格弧形上滑弹出的两层四格菜单，每格的动作和格子底色都在这里改。
+/// 「键盘设置 → 扇形菜单」：空格弧形上滑弹出的两层五格菜单，每格的动作和格子底色都在这里改。
 /// 设置存在 App Group 的本机偏好里，键盘扩展下一次出现时读到；不写共享文档、不随账号同步。
 struct SpaceArcFanSettingsView: View {
   @AppStorage(SpaceArcFanPreference.actionsKey, store: SpaceArcFanPreference.defaults)
@@ -18,8 +18,8 @@ struct SpaceArcFanSettingsView: View {
       VStack(spacing: 28) {
         DesignGroup(title: "格子动作") {
           ForEach(0..<SpaceArcFanPreference.defaultActionIDs.count, id: \.self) { index in
-            let ring = index < 4 ? "内圈" : "外圈"
-            let slot = index % 4 + 1
+            let ring = index < 5 ? "内圈" : "外圈"
+            let slot = index % 5 + 1
             DesignSelectRow(title: "\(ring)第 \(slot) 格", options: Self.actionOptions,
                             selection: Binding(get: { actions[index] }, set: { value in
                               var next = actions
@@ -27,7 +27,7 @@ struct SpaceArcFanSettingsView: View {
                               storedActions = next.joined(separator: ",")
                             }),
                             sheetTitle: "\(ring)第 \(slot) 格", identifier: "spaceArcFanAction\(index)")
-            if index == 3 { DesignDivider() }
+            if index == 4 { DesignDivider() }
           }
         }
 

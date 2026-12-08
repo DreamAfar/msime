@@ -510,14 +510,15 @@ struct KeyboardLayoutSettingsView: View {
 
   private var moreGroup: some View {
     DesignGroup(title: "更多") {
+      // 扇形菜单不在四段里，嵌入分段容器时也要留着入口。
+      NavigationLink(destination: SpaceArcFanSettingsView()) {
+        DesignNavRowLabel(title: "扇形菜单", info: "空格弧滑菜单的动作和背景透明度")
+      }
+      .buttonStyle(PressFillButtonStyle())
+      .accessibilityIdentifier("spaceArcFanSettingsLink")
+      DesignDivider()
       // 嵌入分段容器时，候选栏和工具栏已经是同级分段，不再重复列两条跳转。
       if !embedded {
-        NavigationLink(destination: SpaceArcFanSettingsView()) {
-          DesignNavRowLabel(title: "扇形菜单", info: "空格弧滑菜单的动作和背景透明度")
-        }
-        .buttonStyle(PressFillButtonStyle())
-        .accessibilityIdentifier("spaceArcFanSettingsLink")
-        DesignDivider()
         NavigationLink(destination: CandidateOptionsSettingsView()) {
           DesignNavRowLabel(title: "候选栏", info: "字号、字体、预编辑和候选内容")
         }

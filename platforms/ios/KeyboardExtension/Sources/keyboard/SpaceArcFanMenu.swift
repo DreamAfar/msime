@@ -1,25 +1,27 @@
 import UIKit
 
-/// 空格键弧形上滑的扇形菜单：两层同心环、每层四格，左右手镜像。
-/// 圆心（发送键 / 123 键）只作镜像参考点，不触发这两个键本身。
+/// 空格键弧形上滑的扇形菜单：两层同心环、每层五格，左右手镜像。
+/// 圆心只是镜像参考点，不触发这两个键本身。
 enum SpaceArcFanSide: Equatable {
   case left
   case right
 }
 
-/// 八格动作。第一版固定 2×4，动作顺序写在 `SpaceArcFanLayout` 里，尚未做自定义面板。
+/// 十格动作。固定 2×5，动作顺序写在 `SpaceArcFanLayout` 里，尚未做自定义面板。
 enum SpaceArcFanActionKind: String, CaseIterable {
   case translation
   case copy
   case paste
   case selectAll
+  case aiAssist
   case cut
   case phrases
   case clipboard
   case emoji
+  case language
 }
 
-/// 一格：ring 0 是内圈（靠空格），ring 1 是外圈；index 从靠近空格的那格起算。
+/// 一格：ring 0 是内圈（靠圆心），ring 1 是外圈（靠键盘顶边）；index 从靠空格那格起算。
 struct SpaceArcFanCell: Equatable {
   let ring: Int
   let index: Int
@@ -27,15 +29,29 @@ struct SpaceArcFanCell: Equatable {
   let action: SpaceArcFanActionKind
 }
 
-/// 扇形圆心：右手落在发送键上沿，左手落在 123 键上沿，两点都与空格顶部齐平。
-/// 圆心只作镜像参考，按键本身不响应这次触摸。
-struct SpaceArcFanGeometry {
+/// 扇形几何：圆心落在键盘底角外侧，外弧两端钉在键盘的一对对角上。
+/// 右盘外弧从左下角到右上角，左盘镜像从右下角到左上角；圆心只是镜像参考点。
+struct SpaceArcFanGeometry: Equatable {
   let leftCenter: CGPoint
   let rightCenter: CGPoint
+  /// 内圈起点：圆心到键盘底边中点的距离，正好贴着空格键起手的位置。
+  let innerRadius: CGFloat
   let outerRadius: CGFloat
+  /// 右盘 index 0 的起始角（键盘左下角方向），左盘 index 0 从键盘右下角方向递减。
+  let rightStart: CGFloat
+  let leftStart: CGFloat
 
   func center(for side: SpaceArcFanSide) -> CGPoint {
     side == .right ? rightCenter : leftCenter
+  }
+
+  func startAngle(for side: SpaceArcFanSide) -> CGFloat {
+    side == .right ? rightStart : leftStart
+  }
+
+  /// 两圈等宽：分界取内圈起点与外沿的中点。
+  func radii() -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
+    SpaceArcFanLayout.radii(inner: innerRadius, outer: outerRadius)
   }
 }
 
@@ -52,41 +68,41 @@ enum SpaceArcFanLayout {
     }
   }
 
-  static let cellsPerRing = 4
-  /// 每边扇形扫过 90°，四格各占 22.5°。
-  static let sweep: CGFloat = 90
-  static let cellSweep: CGFloat = 22.5
-  /// 右侧盘以发送键为参考圆心，向左上（180°→270°）铺开；左侧盘镜像向右上（270°→360°）。
-  static func startAngle(_ side: SpaceArcFanSide) -> CGFloat {
-    side == .right ? 180 : 270
+  static let cellsPerRing = 5
+  /// 每盘扫过 60°，五格各占 12°。
+  static let sweep: CGFloat = 60
+  static let cellSweep: CGFloat = 12
+
+  /// 两圈等宽：分界取内圈起点与外沿的中点。
+  static func radii(inner: CGFloat, outer: CGFloat) -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
+    (inner, (inner + outer) / 2, outer)
   }
 
-  /// 外沿收到键盘顶边后，内圈与外圈的分界按半径比例切，空格键附近留出内圈的起点。
-  static func radii(_ outer: CGFloat) -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
-    (outer * 0.34, outer * 0.67, outer)
-  }
-
-  /// 格子角度区间。右盘从 180° 递增、左盘从 360° 递减，两边的 index 0 都靠空格那格（镜像）。
-  static func angleRange(side: SpaceArcFanSide, index: Int) -> (start: CGFloat, end: CGFloat) {
+  /// 格子角度区间。右盘从起始角递增，左盘从起始角递减，index 0 都靠空格。
+  static func angleRange(side: SpaceArcFanSide, index: Int,
+                         geometry: SpaceArcFanGeometry) -> (start: CGFloat, end: CGFloat) {
+    let base = geometry.startAngle(for: side)
     if side == .right {
-      let start = startAngle(side) + CGFloat(index) * cellSweep
+      let start = base + CGFloat(index) * cellSweep
       return (start, start + cellSweep)
     }
-    let end = 360 - CGFloat(index) * cellSweep
+    let end = base - CGFloat(index) * cellSweep
     return (end - cellSweep, end)
   }
 
   /// 某个角度落在第几格；扇形以外返回 nil。
-  static func index(at degrees: CGFloat, side: SpaceArcFanSide) -> Int? {
+  static func index(at degrees: CGFloat, side: SpaceArcFanSide,
+                    geometry: SpaceArcFanGeometry) -> Int? {
+    let base = geometry.startAngle(for: side)
     let offset: CGFloat
     if side == .right {
-      guard degrees >= 180, degrees < 270 else { return nil }
-      offset = degrees - 180
+      let normalized = degrees < base - 180 ? degrees + 360 : degrees
+      guard normalized >= base, normalized <= base + sweep else { return nil }
+      offset = normalized - base
     } else {
-      // 左盘最后一格贴着 360°（也就是 0°），把 0° 归到 360°。
-      let normalized = degrees < 1 ? 360 : degrees
-      guard normalized >= 270, normalized <= 360 else { return nil }
-      offset = 360 - normalized
+      let normalized = degrees > base + 180 ? degrees - 360 : degrees
+      guard normalized >= base - sweep, normalized <= base else { return nil }
+      offset = base - normalized
     }
     let index = min(Int(offset / cellSweep), cellsPerRing - 1)
     return (0..<cellsPerRing).contains(index) ? index : nil
@@ -100,24 +116,31 @@ enum SpaceArcFanLayout {
 
   /// 落点命中哪一格；落在扇形外或半径之外返回 nil（松手不执行动作）。
   static func cell(at point: CGPoint, side: SpaceArcFanSide,
-                   center: CGPoint, outerRadius: CGFloat) -> SpaceArcFanCell? {
+                   geometry: SpaceArcFanGeometry) -> SpaceArcFanCell? {
+    let center = geometry.center(for: side)
     let dx = point.x - center.x
     let dy = point.y - center.y
     let distance = hypot(dx, dy)
-    let r = radii(outerRadius)
+    let r = geometry.radii()
     guard distance >= r.inner, distance <= r.outer else { return nil }
     var degrees = atan2(dy, dx) * 180 / CGFloat.pi
     if degrees < 0 { degrees += 360 }
-    guard let index = SpaceArcFanLayout.index(at: degrees, side: side) else { return nil }
+    guard let index = SpaceArcFanLayout.index(at: degrees, side: side, geometry: geometry) else { return nil }
     return cell(side: side, ring: distance < r.divider ? 0 : 1, index: index)
   }
 
-  /// 格子的文字位置：半径取圈的中线，角度取格的中线。
+  /// 格子文字的半径：两圈等宽，都取环中线。
+  static func labelRadius(of cell: SpaceArcFanCell,
+                          radii r: (inner: CGFloat, divider: CGFloat, outer: CGFloat)) -> CGFloat {
+    cell.ring == 0 ? (r.inner + r.divider) / 2 : (r.divider + r.outer) / 2
+  }
+
+  /// 格子的文字位置：半径取环中线，角度取格的中线。
   static func centerPoint(of cell: SpaceArcFanCell, side: SpaceArcFanSide,
-                          center: CGPoint, outerRadius: CGFloat) -> CGPoint {
-    let r = radii(outerRadius)
-    let radius = cell.ring == 0 ? (r.inner + r.divider) / 2 : (r.divider + r.outer) / 2
-    let range = angleRange(side: side, index: cell.index)
+                          geometry: SpaceArcFanGeometry) -> CGPoint {
+    let center = geometry.center(for: side)
+    let radius = labelRadius(of: cell, radii: geometry.radii())
+    let range = angleRange(side: side, index: cell.index, geometry: geometry)
     let angle = (range.start + range.end) / 2 * CGFloat.pi / 180
     return CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
   }
@@ -127,19 +150,43 @@ enum SpaceArcFanLayout {
 final class SpaceArcFanMenuView: UIView {
   /// 菜单弹出时压在键盘上的黑色遮罩强度；扇环自己再按偏好画底色。
   static let dimAlpha: CGFloat = 0.15
+
+  /// 遮罩单独一层 view，交给 layer 合成： UIView 默认 isOpaque=true，
+  /// 直接在 draw 里铺半透明黑会被当成不透明层画成纯黑，.clear 混合也会失效。
+  static func makeDimView() -> UIView {
+    let view = UIView()
+    view.backgroundColor = UIColor.black.withAlphaComponent(dimAlpha)
+    view.isOpaque = false
+    view.isUserInteractionEnabled = false
+    view.isHidden = true
+    return view
+  }
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isOpaque = false
+    backgroundColor = .clear
+    isUserInteractionEnabled = false
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    isOpaque = false
+    backgroundColor = .clear
+    isUserInteractionEnabled = false
+  }
+
   private var side: SpaceArcFanSide = .right
-  private var centerPoint: CGPoint = .zero
-  private var outerRadius: CGFloat = 0
+  private var geometry = SpaceArcFanGeometry(leftCenter: .zero, rightCenter: .zero,
+                                             innerRadius: 0, outerRadius: 0, rightStart: 0, leftStart: 0)
   private var backgroundAlpha: CGFloat = CGFloat(SpaceArcFanPreference.backgroundAlpha)
   private var highlighted: SpaceArcFanCell?
 
-  func configure(side: SpaceArcFanSide, center: CGPoint, outerRadius: CGFloat) {
+  func configure(side: SpaceArcFanSide, geometry: SpaceArcFanGeometry) {
     let alpha = CGFloat(SpaceArcFanPreference.backgroundAlpha)
-    let changed = side != self.side || center != self.centerPoint || outerRadius != self.outerRadius
-      || alpha != self.backgroundAlpha
+    let changed = side != self.side || geometry != self.geometry || alpha != self.backgroundAlpha
     self.side = side
-    self.centerPoint = center
-    self.outerRadius = outerRadius
+    self.geometry = geometry
     self.backgroundAlpha = alpha
     if changed { setNeedsDisplay() }
   }
@@ -154,11 +201,10 @@ final class SpaceArcFanMenuView: UIView {
     // 每次重绘先把旧内容清掉：左右手切换时两个盘会叠在一起、旧高亮也会残留。
     // clear 色配普通填充不会擦掉已有像素，必须用 .clear 混合模式。
     UIRectFillUsingBlendMode(rect, .clear)
-    // 菜单弹出时给键盘压一层半透明遮罩，让格子上的文字和键盘区分开。
-    UIColor.black.withAlphaComponent(Self.dimAlpha).setFill()
-    UIRectFill(rect)
-    guard outerRadius > 0 else { return }
-    let r = SpaceArcFanLayout.radii(outerRadius)
+    // 15% 遮罩在独立的 dimView 上用 layer 合成，不在这里铺：不透明 layer 上会把半透明黑画成纯黑。
+    guard geometry.outerRadius > 0 else { return }
+    let centerPoint = geometry.center(for: side)
+    let r = geometry.radii()
     // 与键盘按键、App 里的键盘预览读同一份皮肤 token：自定义皮肤、季节主题和原生系统键盘都跟着变。
     let skin = KeyboardTheme.current
     for ring in 0..<2 {
@@ -166,7 +212,7 @@ final class SpaceArcFanMenuView: UIView {
       let outer = ring == 0 ? r.divider : r.outer
       for index in 0..<SpaceArcFanLayout.cellsPerRing {
         guard let cell = SpaceArcFanLayout.cell(side: side, ring: ring, index: index) else { continue }
-        let range = SpaceArcFanLayout.angleRange(side: side, index: index)
+        let range = SpaceArcFanLayout.angleRange(side: side, index: index, geometry: geometry)
         let start = range.start * CGFloat.pi / 180
         let end = range.end * CGFloat.pi / 180
         let path = UIBezierPath()
@@ -184,27 +230,44 @@ final class SpaceArcFanMenuView: UIView {
         if skin.borderWidth > 0 { skin.borderColor.setStroke() } else { skin.hairline.setStroke() }
         path.lineWidth = max(1, skin.borderWidth)
         path.stroke()
-        let center = SpaceArcFanLayout.centerPoint(of: cell, side: side,
-                                                   center: centerPoint, outerRadius: outerRadius)
+        let center = SpaceArcFanLayout.centerPoint(of: cell, side: side, geometry: geometry)
+        // 越靠圆心弧长越短：按这格的弦长收字号，四字标题不会压到格线上。
+        let radius = SpaceArcFanLayout.labelRadius(of: cell, radii: r)
+        let chord = 2 * radius * sin(SpaceArcFanLayout.cellSweep / 2 * CGFloat.pi / 180)
+        let title = NSString(string: cell.title)
+        let font = Self.labelFont(for: title, fitting: chord * 0.86)
         let attributes: [NSAttributedString.Key: Any] = [
-          .font: UIFont.systemFont(ofSize: 13, weight: .medium),
+          .font: font,
           .foregroundColor: foreground,
         ]
-        let title = NSString(string: cell.title)
         let size = title.size(withAttributes: attributes)
         title.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2),
                    withAttributes: attributes)
       }
     }
   }
+
+  /// 标题字号：从 13pt 起按这一格的弦长往下收，最小 10pt。
+  private static func labelFont(for title: NSString, fitting width: CGFloat) -> UIFont {
+    var size: CGFloat = 13
+    while size > 10 {
+      let font = UIFont.systemFont(ofSize: size, weight: .medium)
+      if title.size(withAttributes: [.font: font]).width <= width { return font }
+      size -= 0.5
+    }
+    return UIFont.systemFont(ofSize: 10, weight: .medium)
+  }
 }
 
 /// 视图与手势状态。手势解析在 `KeyboardViewController+SpaceArcFan.swift`，这里只保存显示状态和命中结果。
 final class SpaceArcFanMenuController {
   private let menuView = SpaceArcFanMenuView()
+  /// 与扇形同 frame 的半透明遮罩层，独立 view 由 layer 合成，避免 draw 里半透明黑被画成纯黑。
+  private let dimView = SpaceArcFanMenuView.makeDimView()
   private(set) var isActive = false
   private var side: SpaceArcFanSide = .right
-  private var geometry = SpaceArcFanGeometry(leftCenter: .zero, rightCenter: .zero, outerRadius: 0)
+  private var geometry = SpaceArcFanGeometry(leftCenter: .zero, rightCenter: .zero,
+                                             innerRadius: 0, outerRadius: 0, rightStart: 0, leftStart: 0)
   private var attached = false
   /// 起手时的横向位移很小，左右手方向等滑出 40pt 后锁定，避免菜单来回跳。
   private var sideLocked = false
@@ -221,18 +284,20 @@ final class SpaceArcFanMenuController {
     guard !attached else { return }
     attached = true
     menuView.isHidden = true
-    menuView.isUserInteractionEnabled = false
-    menuView.translatesAutoresizingMaskIntoConstraints = false
-    parent.addSubview(menuView)
-    NSLayoutConstraint.activate([
-      menuView.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
-      menuView.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-      menuView.topAnchor.constraint(equalTo: parent.topAnchor),
-      menuView.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
-    ])
+    dimView.isHidden = true
+    for view in [dimView, menuView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      parent.addSubview(view)
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+        view.topAnchor.constraint(equalTo: parent.topAnchor),
+        view.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+      ])
+    }
   }
 
-  /// 右手圆心取发送键上沿、左手取 123 键上沿（换算到键盘根视图），外沿收到键盘顶边。
+  /// 圆心取键盘底角外侧、外弧两端钉在键盘对角；外沿与两圈半径都由键盘尺寸算。
   func begin(geometry: SpaceArcFanGeometry, translation: CGPoint, in parent: UIView) {
     if !isActive { attach(to: parent) }
     isActive = true
@@ -240,9 +305,11 @@ final class SpaceArcFanMenuController {
     sideLocked = false
     lastFeedbackCell = nil
     side = translation.x >= 0 ? .right : .left
-    menuView.configure(side: side, center: geometry.center(for: side), outerRadius: geometry.outerRadius)
+    menuView.configure(side: side, geometry: geometry)
     menuView.highlight(nil)
+    dimView.isHidden = false
     menuView.isHidden = false
+    parent.bringSubviewToFront(dimView)
     parent.bringSubviewToFront(menuView)
   }
 
@@ -252,20 +319,20 @@ final class SpaceArcFanMenuController {
       side = translation.x >= 0 ? .right : .left
       sideLocked = true
       // 换边时重画整个盘；draw 会先清屏，旧盘的格子和旧高亮不会留下来。
-      menuView.configure(side: side, center: geometry.center(for: side), outerRadius: geometry.outerRadius)
+      menuView.configure(side: side, geometry: geometry)
     }
     menuView.highlight(cell(at: point))
   }
 
   func cell(at point: CGPoint) -> SpaceArcFanCell? {
     guard isActive else { return nil }
-    return SpaceArcFanLayout.cell(at: point, side: side,
-                                  center: geometry.center(for: side), outerRadius: geometry.outerRadius)
+    return SpaceArcFanLayout.cell(at: point, side: side, geometry: geometry)
   }
 
   func finish() {
     isActive = false
     lastFeedbackCell = nil
+    dimView.isHidden = true
     menuView.isHidden = true
     menuView.highlight(nil)
   }

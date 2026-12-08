@@ -6,8 +6,6 @@
 """
 
 import math
-import re
-import sys
 import unittest
 from pathlib import Path
 
@@ -22,57 +20,103 @@ SETTINGS = (ROOT / "platforms/ios/App/Sources/keyboard/SpaceArcFanSettingsView.s
 
 
 class SpaceArcFanContract(unittest.TestCase):
-    def test_two_rings_four_cells_with_fixed_order(self):
-        self.assertIn('"translation", "copy", "paste", "selectAll", "cut", "phrases", "clipboard", "emoji"', PREF)
-        self.assertIn('("translation", "候选译文"), ("copy", "复制"), ("paste", "粘贴"), ("selectAll", "全选"),', PREF)
-        self.assertIn('("cut", "剪切"), ("phrases", "常用语"), ("clipboard", "剪贴板"), ("emoji", "表情")', PREF)
-        self.assertIn("static let cellsPerRing = 4", MENU)
-        for kind in ("translation", "copy", "paste", "selectAll", "cut", "phrases", "clipboard", "emoji"):
+    def test_two_rings_five_cells_with_fixed_order(self):
+        self.assertIn('"translation", "copy", "paste", "selectAll", "aiAssist",', PREF)
+        self.assertIn('"cut", "phrases", "clipboard", "emoji", "language",', PREF)
+        self.assertIn('("aiAssist", "AI 润色")', PREF)
+        self.assertIn('("language", "切换语言")', PREF)
+        self.assertIn("static let cellsPerRing = 5", MENU)
+        for kind in ("translation", "copy", "paste", "selectAll", "aiAssist",
+                     "cut", "phrases", "clipboard", "emoji", "language"):
             self.assertIn("case .{}:".format(kind), CONTROLLER, kind)
 
     def test_mirrored_side_angles(self):
-        self.assertIn("side == .right ? 180 : 270", MENU)
-        self.assertIn("static let cellSweep: CGFloat = 22.5", MENU)
-        self.assertIn("static let sweep: CGFloat = 90", MENU)
-        # 右侧盘向左上（180→270），左侧盘向右上（270→360），动作顺序都从靠空格那格起。
-        for side, start in (("right", 180), ("left", 270)):
-            titles = ("候选译文", "复制", "粘贴", "全选") if side == "right" else ("剪切", "常用语", "剪贴板", "表情")
-            for index, title in enumerate(titles):
-                angle = start + 22.5 * (index + 0.5) if side == "right" else 360 - 22.5 * (index + 0.5)
-                self.assertGreaterEqual(angle, start)
-                self.assertLess(angle, start + 90)
+        self.assertIn("side == .right ? rightStart : leftStart", MENU)
+        self.assertIn("static let cellSweep: CGFloat = 12", MENU)
+        self.assertIn("static let sweep: CGFloat = 60", MENU)
+        # 右盘从起始角递增、左盘递减，index 0 都靠空格，五格各 12°。
+        for side, start in (("right", 203.1), ("left", 336.9)):
+            for index in range(5):
+                angle = start + 12 * (index + 0.5) if side == "right" else start - 12 * (index + 0.5)
+                self.assertGreaterEqual(angle, start - 60 if side == "left" else start)
+                self.assertLess(angle, start + 60 if side == "right" else start + 1)
         self.assertIn("let offset: CGFloat", MENU)
-        self.assertIn("offset = 360 - normalized", MENU)
+        self.assertIn("offset = base - normalized", MENU)
 
-    def test_radius_reaches_Keyboard_top_edge(self):
-        self.assertIn("(outer * 0.34, outer * 0.67, outer)", MENU)
-        self.assertIn("let outer = max(140, bottom - 8)", HANDLER)
-        # 圆心不再是空格中心：右手锚发送键、左手锚 123 键，两键上沿让扇环底边与空格顶部齐平。
-        self.assertIn("let rightCenter: CGPoint", MENU)
-        self.assertIn("let leftCenter: CGPoint", MENU)
-        self.assertIn("let anchors = spaceArcFanAnchorKeys()", HANDLER)
-        self.assertIn("anchors.returnKey, let toggle = anchors.toggleKey", HANDLER)
-        self.assertIn("y: enter.bounds.minY", HANDLER)
-        self.assertIn("y: toggle.bounds.minY", HANDLER)
-        self.assertNotIn("space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY)", HANDLER)
+    def test_outer_arc_pinned_to_keyboard_corners(self):
+        # 外弧两端钉在键盘左下角与右上角：弦长 = 对角线，60° 张角下 R = D。
+        self.assertIn("let diagonal = hypot(w, h)", HANDLER)
+        self.assertIn("let right = CGPoint(x: w / 2 + k * h, y: h / 2 + k * w)", HANDLER)
+        self.assertIn("let left = CGPoint(x: w / 2 - k * h, y: h / 2 + k * w)", HANDLER)
+        self.assertIn("outerRadius: diagonal", HANDLER)
+        self.assertIn("let k = (3 as CGFloat).squareRoot() / 2", HANDLER)
+        # 圆心只从 bounds 算，不再依赖发送键 / 123 键锚点。
+        self.assertNotIn("spaceArcFanAnchorKeys()", HANDLER)
+        self.assertNotIn("func spaceArcFanAnchorKeys", CONTROLLER)
+        # 按典型 iPhone 竖屏尺寸验一遍：半径 = 对角线，圆心外移后两端到圆心距离都等于半径。
+        w, h = 390.0, 290.0
+        d = math.hypot(w, h)
+        k = math.sqrt(3) / 2
+        cx, cy = w / 2 + k * h, h / 2 + k * w
+        self.assertAlmostEqual(math.hypot(cx, cy - h), d, places=6)     # 左下角
+        self.assertAlmostEqual(math.hypot(cx - w, cy), d, places=6)     # 右上角
+        # 两角的张角应为 60°。
+        a1 = math.degrees(math.atan2(h - cy, -cx))
+        a2 = math.degrees(math.atan2(-cy, w - cx))
+        self.assertAlmostEqual(abs(a2 - a1), 60.0, places=5)
+
+    def test_rings_are_equidistant(self):
+        # 两圈等宽：内圈起点贴键盘底边中点，分界取内圈与外沿的中点。
+        self.assertIn("(inner, (inner + outer) / 2, outer)", MENU)
+        self.assertIn("func radii() -> (inner: CGFloat, divider: CGFloat, outer: CGFloat)", MENU)
+        self.assertIn("SpaceArcFanLayout.radii(inner: innerRadius, outer: outerRadius)", MENU)
+        self.assertIn("let bottomMid = CGPoint(x: w / 2, y: h)", HANDLER)
+        self.assertIn("let inner = hypot(right.x - bottomMid.x, right.y - bottomMid.y)", HANDLER)
+        # 内圈起点必须落在键盘内：按典型尺寸算它小于外沿，且圆心到底边中点的距离可见。
+        w, h = 390.0, 290.0
+        d = math.hypot(w, h)
+        k = math.sqrt(3) / 2
+        cx, cy = w / 2 + k * h, h / 2 + k * w
+        inner = math.hypot(cx - w / 2, cy - h)
+        divider = (inner + d) / 2
+        self.assertLess(inner, divider)
+        self.assertAlmostEqual(divider - inner, d - divider)
+        self.assertLess(inner, d)
+        self.assertGreater(inner, 0)
+
+    def test_label_font_follows_cell_chord(self):
+        # 越靠圆心弦长越短：字号按格子的弦长往下收，长标题不压格线。
+        self.assertIn("let chord = 2 * radius * sin(SpaceArcFanLayout.cellSweep / 2 * CGFloat.pi / 180)", MENU)
+        self.assertIn("Self.labelFont(for: title, fitting: chord * 0.86)", MENU)
+        self.assertIn("private static func labelFont(for title: NSString, fitting width: CGFloat) -> UIFont", MENU)
+        self.assertIn("cell.ring == 0 ? (r.inner + r.divider) / 2 : (r.divider + r.outer) / 2", MENU)
 
     def test_left_right_anchors_follow_swipe_direction(self):
-        # 方向由横向位移决定，右滑用发送键圆心、左滑用 123 键圆心，切换时按当前 side 重新取圆心。
+        # 方向由横向位移决定，起手按当前 side 取对应盘的几何；切换时重画整个盘。
         self.assertIn("side = translation.x >= 0 ? .right : .left", MENU)
         self.assertIn("geometry.center(for: side)", MENU)
         self.assertIn("func center(for side: SpaceArcFanSide) -> CGPoint", MENU)
         self.assertIn("side == .right ? rightCenter : leftCenter", MENU)
-        self.assertIn("let right = enter.convert", HANDLER)
-        self.assertIn("let left = toggle.convert", HANDLER)
 
     def test_redraw_clears_old_menu_and_overlay(self):
         # clear 色配普通填充不会擦像素，必须走 .clear 混合模式，否则左右两盘和高亮会叠在一起。
         self.assertIn("UIRectFillUsingBlendMode(rect, .clear)", MENU)
         self.assertIn("if changed { setNeedsDisplay() }", MENU)
-        self.assertIn("menuView.configure(side: side, center: geometry.center(for: side)", MENU)
+        self.assertIn("menuView.configure(side: side, geometry: geometry)", MENU)
+
+    def test_dim_overlay_is_separate_opaque_free_view(self):
+        # UIView 默认 isOpaque=true，直接在 draw 里铺半透明黑会被当不透明层画成纯黑。
         self.assertIn("static let dimAlpha: CGFloat = 0.15", MENU)
-        self.assertIn("UIColor.black.withAlphaComponent(Self.dimAlpha).setFill()", MENU)
-        self.assertIn("UIRectFill(rect)", MENU)
+        self.assertIn("static func makeDimView() -> UIView", MENU)
+        self.assertIn("view.backgroundColor = UIColor.black.withAlphaComponent(dimAlpha)", MENU)
+        self.assertEqual(MENU.count("isOpaque = false"), 3)  # makeDimView + 两个 init
+        self.assertEqual(MENU.count("backgroundColor = .clear"), 2)
+        self.assertNotIn("UIColor.black.withAlphaComponent(Self.dimAlpha).setFill()", MENU)
+        self.assertIn("private let dimView = SpaceArcFanMenuView.makeDimView()", MENU)
+        self.assertIn("for view in [dimView, menuView]", MENU)
+        self.assertIn("dimView.isHidden = false", MENU)
+        self.assertIn("parent.bringSubviewToFront(dimView)", MENU)
+        self.assertIn("dimView.isHidden = true", MENU)
 
     def test_background_alpha_setting_reaches_menu(self):
         self.assertIn('static let backgroundAlphaKey = "keyboard.spaceArcFan.backgroundAlpha"', PREF)
@@ -94,41 +138,78 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertNotIn("actions = next", SETTINGS)
         self.assertIn("next[index] = value", SETTINGS)
         self.assertIn("backgroundPercent = Int($0.rounded())", SETTINGS)
-        self.assertIn("SpaceArcFanSettingsView()", (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardLayoutSettingsView.swift").read_text(encoding="utf-8"))
+        # 设置页按五格分组：index < 5 是内圈，取模 5，第 5 格后画分隔线。
+        self.assertIn('let ring = index < 5 ? "内圈" : "外圈"', SETTINGS)
+        self.assertIn("let slot = index % 5 + 1", SETTINGS)
+        self.assertIn("if index == 4 { DesignDivider() }", SETTINGS)
+        layout = (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardLayoutSettingsView.swift").read_text(encoding="utf-8")
+        self.assertIn("SpaceArcFanSettingsView()", layout)
+        # 扇形菜单不在四段里，嵌入分段容器时也要能看到入口；候选栏/工具栏才受 embedded 限制。
+        fan_link = layout.index("NavigationLink(destination: SpaceArcFanSettingsView())")
+        embedded_if = layout.index("if !embedded {")
+        self.assertLess(fan_link, embedded_if)
         self.assertIn("SpaceArcFanPreference.keys", (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardSettingsReset.swift").read_text(encoding="utf-8"))
 
     def test_hit_test_uses_polar_ring_and_angle(self):
         self.assertIn("let distance = hypot(dx, dy)", MENU)
         self.assertIn("guard distance >= r.inner, distance <= r.outer else { return nil }", MENU)
         self.assertIn("var degrees = atan2(dy, dx) * 180 / CGFloat.pi", MENU)
-        self.assertIn("guard let index = SpaceArcFanLayout.index(at: degrees, side: side) else { return nil }", MENU)
+        self.assertIn("guard let index = SpaceArcFanLayout.index(at: degrees, side: side, geometry: geometry) else { return nil }", MENU)
         self.assertIn("ring: distance < r.divider ? 0 : 1", MENU)
-        self.assertIn("let end = 360 - CGFloat(index) * cellSweep", MENU)
 
         # 同一套公式的边界：index 0 都靠空格，360° 落在左盘第一格而不是最后一格。
-        def cell(dx, dy, side):
-            distance = math.hypot(dx, dy)
-            if not 100 <= distance <= 300:
-                return None
-            degrees = math.degrees(math.atan2(dy, dx)) % 360
-            if side == "right":
-                if not 180 <= degrees < 270:
-                    return None
-                offset = degrees - 180
-            else:
-                normalized = 360 if degrees < 1 else degrees
-                if not 270 <= normalized <= 360:
-                    return None
-                offset = 360 - normalized
-            index = min(int(offset / 22.5), 3)
-            return (0 if distance < 200 else 1, index)
+        # 右盘 203.1° 起、左盘 336.9° 起；以典型尺寸算出的起始角为准。
+        w, h = 390.0, 290.0
+        d = math.hypot(w, h)
+        k = math.sqrt(3) / 2
+        cx, cy = w / 2 + k * h, h / 2 + k * w
+        right_start = math.degrees(math.atan2(h / 2 - k * w, -cx)) % 360
+        left_start = math.degrees(math.atan2(h / 2 - k * w, cx)) % 360
 
-        self.assertEqual(cell(-150, -10, "right"), (0, 0))
-        self.assertEqual(cell(-10, -150, "right"), (0, 3))
-        self.assertEqual(cell(0, -150, "right"), None)
-        self.assertEqual(cell(150, -10, "left"), (0, 0))
-        self.assertEqual(cell(10, -150, "left"), (0, 3))
-        self.assertEqual(cell(-150, -10, "left"), None)
+        r_inner = math.hypot(cx - w / 2, cy - h)
+        r_divider = (r_inner + d) / 2
+
+        def cell(point, radius, side):
+            distance = math.hypot(point[0], point[1])
+            if not r_inner <= distance <= d:
+                return None
+            degrees = math.degrees(math.atan2(point[1], point[0])) % 360
+            base = right_start if side == "right" else left_start
+            if side == "right":
+                normalized = degrees + 360 if degrees < base - 180 else degrees
+                if not base <= normalized <= base + 60:
+                    return None
+                offset = normalized - base
+            else:
+                normalized = degrees - 360 if degrees > base + 180 else degrees
+                if not base - 60 <= normalized <= base:
+                    return None
+                offset = base - normalized
+            index = min(int(offset / 12), 4)
+            return (0 if distance < r_divider else 1, index)
+
+        # 右盘：内圈取靠中的半径，index 0 朝左下角、index 4 朝右上角。
+        r_in = r_inner + (r_divider - r_inner) / 2
+        right_first = (r_in * math.cos(math.radians(right_start + 6)),
+                       r_in * math.sin(math.radians(right_start + 6)))
+        right_last = (r_in * math.cos(math.radians(right_start + 54)),
+                      r_in * math.sin(math.radians(right_start + 54)))
+        self.assertEqual(cell(right_first, r_in, "right"), (0, 0))
+        self.assertEqual(cell(right_last, r_in, "right"), (0, 4))
+        # 左盘：index 0 靠右下角，index 4 靠左上角。
+        left_first = (r_in * math.cos(math.radians(left_start - 6)),
+                      r_in * math.sin(math.radians(left_start - 6)))
+        left_last = (r_in * math.cos(math.radians(left_start - 54)),
+                     r_in * math.sin(math.radians(left_start - 54)))
+        self.assertEqual(cell(left_first, r_in, "left"), (0, 0))
+        self.assertEqual(cell(left_last, r_in, "left"), (0, 4))
+        # 外圈：同一角度换成外圈半径，ring 应为 1。
+        r_out = (r_divider + d) / 2
+        outer_cell = (r_out * math.cos(math.radians(right_start + 6)),
+                      r_out * math.sin(math.radians(right_start + 6)))
+        self.assertEqual(cell(outer_cell, r_out, "right"), (1, 0))
+        # 半径之外不命中。
+        self.assertIsNone(cell((d * 2, -d * 2), d, "right"))
 
     def test_arc_gesture_takes_over_only_upward_swipe(self):
         self.assertIn('pan.name = Self.spaceArcFanPanName', HANDLER)
@@ -146,22 +227,24 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("guard direction == .down else { return nil }", CONTROLLER)
         self.assertIn("原来上滑的候选译文挪进菜单第一格", CONTROLLER)
 
-    def test_eight_actions_reuse_existing_entries(self):
+    def test_ten_actions_reuse_existing_entries(self):
         for call in (
             "commitHighlightedCandidateTranslation()",
             "copySelectedText(cutting: false)",
             "pasteClipboardText()",
             "selectAllDocumentText()",
+            "showKeyboardAI()",
             "copySelectedText(cutting: true)",
             "showPhrasesPanel()",
             "showClipboardHistory()",
             "showEmojiPicker()",
+            "toggleInputMode()",
         ):
             self.assertIn(call, CONTROLLER, call)
 
     def test_menu_is_overlay_without_blocking_keys(self):
-        self.assertIn("menuView.isUserInteractionEnabled = false", MENU)
-        self.assertIn("parent.addSubview(menuView)", MENU)
+        self.assertEqual(MENU.count("isUserInteractionEnabled = false"), 3)  # dimView + 两个 init
+        self.assertIn("parent.addSubview(view)", MENU)
         self.assertIn("parent.bringSubviewToFront(menuView)", MENU)
         self.assertIn("let menuView = SpaceArcFanMenuView()", MENU)
         self.assertIn("let spaceArcFan = SpaceArcFanMenuController()", CONTROLLER)
@@ -183,20 +266,6 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertEqual(MENU.count("lastFeedbackCell = nil"), 2)
         # 振动相关项只在支持的设备上出现：这里没有绕过 KeyboardFeedbackPreference 直接建 generator。
         self.assertNotIn("UIImpactFeedbackGenerator(", HANDLER)
-
-    def test_key_anchors_are_visible_to_the_extension(self):
-        # 圆心取发送键 / 123 键上沿。extension 在另一个文件，private / fileprivate 都访问不到
-        # （fileprivate 只限同一文件），因此由主文件提供 internal 的锚点方法。
-        self.assertIsNotNone(re.search(r"(?<![A-Za-z])private var layoutToggleButton", CONTROLLER))
-        self.assertIsNotNone(re.search(r"(?<![A-Za-z])private var returnKeys", CONTROLLER))
-        self.assertNotIn("fileprivate var layoutToggleButton", CONTROLLER)
-        self.assertNotIn("fileprivate var returnKeys", CONTROLLER)
-        self.assertIn("func spaceArcFanAnchorKeys() -> (returnKey: UIButton?, toggleKey: UIButton?)", CONTROLLER)
-        self.assertIn("returnKeys.first(where: { !$0.isHidden })", CONTROLLER)
-        self.assertNotIn("returnKeys", HANDLER)
-        self.assertNotIn("layoutToggleButton", HANDLER)
-        self.assertIn("let anchors = spaceArcFanAnchorKeys()", HANDLER)
-        self.assertIn("anchors.returnKey, let toggle = anchors.toggleKey", HANDLER)
 
     def test_release_commits_highlighted_cell_only(self):
         self.assertIn("let cell = spaceArcFan.cell(at: pan.location(in: view))", HANDLER)

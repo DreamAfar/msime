@@ -1,6 +1,6 @@
 import UIKit
 
-/// 空格键弧形上滑：按住空格往上弧滑，弹出左右镜像的两层四格扇形菜单，松手落在哪一格就执行哪一格。
+/// 空格键弧形上滑：按住空格往上弧滑，弹出左右镜像的两层五格扇形菜单，松手落在哪一格就执行哪一格。
 /// 手势识别在这一文件，几何、绘制和命中判定在 `SpaceArcFanMenu.swift`，空格原有的横滑移光标、下滑和长按语音不变。
 extension KeyboardViewController {
   static let spaceArcFanPanName = "spaceArcFanPan"
@@ -23,7 +23,7 @@ extension KeyboardViewController {
   }
 
   @objc private func handleSpaceArcFanPan(_ pan: UIPanGestureRecognizer) {
-    guard let space = pan.view else { return }
+    guard pan.view != nil else { return }
     switch pan.state {
     case .began:
       // 按下空格时按键自己已经按设置振过一次，这里只预热，避免第一次换格时振动慢半拍。
@@ -46,17 +46,27 @@ extension KeyboardViewController {
     }
   }
 
-  /// 右手以发送键、左手以 123 键为圆心参考，圆心上移到两键的上沿，扇形最底边正好与空格顶部齐平。
-  /// 两键只是镜像参考点，这次触摸已被扇形 pan 接管，不会触发它们本来的动作。
-  /// 外沿收到键盘顶边留 8pt，内圈与分界半径由布局按外沿比例切。
+  /// 外弧两端钉在键盘左下角与右上角：两角的弦长就是键盘对角线 D，60° 张角的外半径 R = D。
+  /// 圆心取弦中点沿法线往底角外侧移 R·cos30°（√3/2 个对角分量）；左盘按竖轴镜像。
+  /// 内圈起点贴键盘底边中点（空格键起手处），两圈在这段半径里等宽。尺寸变化时重算，不依赖按键位置。
   private func spaceArcFanGeometry() -> SpaceArcFanGeometry? {
-    let anchors = spaceArcFanAnchorKeys()
-    guard let enter = anchors.returnKey, let toggle = anchors.toggleKey, !toggle.isHidden else { return nil }
-    let right = enter.convert(CGPoint(x: enter.bounds.midX, y: enter.bounds.minY), to: view)
-    let left = toggle.convert(CGPoint(x: toggle.bounds.midX, y: toggle.bounds.minY), to: view)
-    let bottom = max(right.y, left.y)
-    let outer = max(140, bottom - 8)
-    return SpaceArcFanGeometry(leftCenter: left, rightCenter: right, outerRadius: outer)
+    let w = view.bounds.width
+    let h = view.bounds.height
+    guard w > 0, h > 0 else { return nil }
+    let diagonal = hypot(w, h)
+    let k = (3 as CGFloat).squareRoot() / 2
+    let right = CGPoint(x: w / 2 + k * h, y: h / 2 + k * w)
+    let left = CGPoint(x: w / 2 - k * h, y: h / 2 + k * w)
+    // 内圈起点取右盘圆心到底边中点的距离；两盘镜像，到各自底边中点的距离相同。
+    let bottomMid = CGPoint(x: w / 2, y: h)
+    let inner = hypot(right.x - bottomMid.x, right.y - bottomMid.y)
+    // 起始角都指向靠空格的那一角：右盘指左下角，左盘指右下角；归一化到 0–360。
+    let dy = h / 2 - k * w
+    let normalize: (CGFloat) -> CGFloat = { $0 < 0 ? $0 + 360 : $0 }
+    let rightStart = normalize(atan2(dy, -(w / 2 + k * h)) * 180 / CGFloat.pi)
+    let leftStart = normalize(atan2(dy, w / 2 + k * h) * 180 / CGFloat.pi)
+    return SpaceArcFanGeometry(leftCenter: left, rightCenter: right, innerRadius: inner,
+                               outerRadius: diagonal, rightStart: rightStart, leftStart: leftStart)
   }
 
   /// 换格才振，沿用键盘设置里的「按键振动」开关与强度，不另造一套触觉。
