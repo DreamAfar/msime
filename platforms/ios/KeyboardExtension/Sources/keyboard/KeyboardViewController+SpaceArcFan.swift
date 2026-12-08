@@ -46,9 +46,9 @@ extension KeyboardViewController {
     }
   }
 
-  /// 两条定位线（右盘，左盘竖轴镜像）：外圈的最外边落在底行 123/符 两键之间到顶角的弦上，
-  /// 内圈的最内边落在底行空格键的正中（屏幕水平中心）到同一顶角的射线上。两条都是 60° 扇形，
-  /// 共用右上角作外端、共用键盘外的同一个圆心：外端顶角定圆心与外半径，内边过空格键正中定内半径。
+  /// 两条定位线（右盘，左盘竖轴镜像）：外圈最外弧与底行的交点落在 123/符 两键之间，
+  /// 内圈最内弧与底行的交点落在空格键正中（屏幕水平中心）。两圈共用右上角作外端、
+  /// 共用键盘外的同一个圆心，外端顶角与外弧底行交点定 90° 扇形与圆心，内弧底行交点定内半径。
   private func spaceArcFanGeometry() -> SpaceArcFanGeometry? {
     let w = view.bounds.width
     let h = view.bounds.height
@@ -58,21 +58,24 @@ extension KeyboardViewController {
     let endY = h - bottomRow
     // 123 与符两键之间约在键盘宽度的 18%，外圈最外边从这里起（底行上沿）。
     let outerX = w * 0.18
-    // 外端顶角 (w, 0) 与外边起点 (outerX, endY) 定 60° 扇形：弦长即外半径，圆心沿法线外移 R·cos30°。
+    // 外端顶角 (w, 0) 与外边起点 (outerX, endY) 定 90° 扇形：弦长固定，外半径 = 弦长/(2·sin半角)，
+    // 圆心沿弦法线外移 弦长/(2·tan半角)，两端到圆心距离都等于外半径。
     let chord = hypot(w - outerX, endY)
-    let k = (3 as CGFloat).squareRoot() / 2
-    let nx = endY * k
-    let ny = (w - outerX) * k
+    let halfAngle = 90 * CGFloat.pi / 360
+    let outerRadius = chord / (2 * sin(halfAngle))
+    let offset = chord / (2 * tan(halfAngle))
+    let nx = endY / chord * offset
+    let ny = (w - outerX) / chord * offset
     let right = CGPoint(x: (outerX + w) / 2 + nx, y: endY / 2 + ny)
     let left = CGPoint(x: w - right.x, y: right.y)
-    // 内半径取圆心到 view 正中心 (w/2, h/2) 的距离，内圈最内边正好穿过屏幕中心。
-    let inner = hypot(w / 2 - right.x, h / 2 - right.y)
+    // 内半径取圆心到空格键正中 (w/2, endY) 的距离，内圈最内弧与底行的交点落在屏幕水平中心。
+    let inner = hypot(w / 2 - right.x, endY - right.y)
     // 起始角都指向底行那一端：右盘指外边起点，左盘指镜像的外边起点；归一化到 0–360。
     let normalize: (CGFloat) -> CGFloat = { $0 < 0 ? $0 + 360 : $0 }
     let rightStart = normalize(atan2(endY - right.y, outerX - right.x) * 180 / CGFloat.pi)
     let leftStart = normalize(atan2(endY - left.y, w - outerX - left.x) * 180 / CGFloat.pi)
     return SpaceArcFanGeometry(leftCenter: left, rightCenter: right, innerRadius: inner,
-                               outerRadius: chord, rightStart: rightStart, leftStart: leftStart)
+                               outerRadius: outerRadius, rightStart: rightStart, leftStart: leftStart)
   }
 
   /// 换格才振，沿用键盘设置里的「按键振动」开关与强度，不另造一套触觉。

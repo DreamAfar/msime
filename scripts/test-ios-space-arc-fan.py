@@ -32,62 +32,71 @@ class SpaceArcFanContract(unittest.TestCase):
 
     def test_mirrored_side_angles(self):
         self.assertIn("side == .right ? rightStart : leftStart", MENU)
-        self.assertIn("static let cellSweep: CGFloat = 12", MENU)
-        self.assertIn("static let sweep: CGFloat = 60", MENU)
-        # 右盘从起始角递增、左盘递减，index 0 都靠空格，五格各 12°。
-        for side, start in (("right", 203.1), ("left", 336.9)):
+        self.assertIn("static let cellSweep: CGFloat = 18", MENU)
+        self.assertIn("static let sweep: CGFloat = 90", MENU)
+        # 右盘从起始角递增、左盘递减，index 0 都靠空格，五格各 18°。
+        for side, start in (("right", 187.7), ("left", 352.3)):
             for index in range(5):
-                angle = start + 12 * (index + 0.5) if side == "right" else start - 12 * (index + 0.5)
-                self.assertGreaterEqual(angle, start - 60 if side == "left" else start)
-                self.assertLess(angle, start + 60 if side == "right" else start + 1)
+                angle = start + 18 * (index + 0.5) if side == "right" else start - 18 * (index + 0.5)
+                self.assertGreaterEqual(angle, start - 90 if side == "left" else start)
+                self.assertLess(angle, start + 90 if side == "right" else start + 1)
         self.assertIn("let offset: CGFloat", MENU)
         self.assertIn("offset = base - normalized", MENU)
 
     def test_outer_arc_pinned_to_bottom_row_and_top_corner(self):
-        # 外圈最外边：底行 123/符 之间 (0.18w, h−底行高) → 顶角 (w, 0)；弦长作外半径，60° 张角。
+        # 外圈最外边：底行 123/符 之间 (0.18w, h−底行高) → 顶角 (w, 0)；90° 张角下弦长固定，
+        # 外半径 = 弦长/(2·sin半角)，圆心外移 弦长/(2·tan半角)，两端到圆心距离都等于外半径。
         self.assertIn("let bottomRow = h * 0.16", HANDLER)
         self.assertIn("let endY = h - bottomRow", HANDLER)
         self.assertIn("let outerX = w * 0.18", HANDLER)
         self.assertIn("let chord = hypot(w - outerX, endY)", HANDLER)
-        self.assertIn("let nx = endY * k", HANDLER)
-        self.assertIn("let ny = (w - outerX) * k", HANDLER)
+        self.assertIn("let halfAngle = 90 * CGFloat.pi / 360", HANDLER)
+        self.assertIn("let outerRadius = chord / (2 * sin(halfAngle))", HANDLER)
+        self.assertIn("let offset = chord / (2 * tan(halfAngle))", HANDLER)
+        self.assertIn("let nx = endY / chord * offset", HANDLER)
+        self.assertIn("let ny = (w - outerX) / chord * offset", HANDLER)
         self.assertIn("let right = CGPoint(x: (outerX + w) / 2 + nx, y: endY / 2 + ny)", HANDLER)
         self.assertIn("let left = CGPoint(x: w - right.x, y: right.y)", HANDLER)
-        self.assertIn("outerRadius: chord", HANDLER)
-        self.assertIn("let k = (3 as CGFloat).squareRoot() / 2", HANDLER)
+        self.assertIn("outerRadius: outerRadius", HANDLER)
         # 圆心只从 bounds 算，不再依赖发送键 / 123 键锚点。
         self.assertNotIn("spaceArcFanAnchorKeys()", HANDLER)
         self.assertNotIn("func spaceArcFanAnchorKeys", CONTROLLER)
-        # 按典型 iPhone 竖屏尺寸验一遍：外弧两端到圆心距离都等于半径，张角 60°。
+        # 按典型 iPhone 竖屏尺寸验一遍：外弧两端到圆心距离都等于外半径，张角 90°。
         w, h = 390.0, 290.0
         end_y = h - h * 0.16
         outer_x = w * 0.18
         chord = math.hypot(w - outer_x, end_y)
-        k = math.sqrt(3) / 2
-        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
-        self.assertAlmostEqual(math.hypot(cx - outer_x, cy - end_y), chord, places=6)
-        self.assertAlmostEqual(math.hypot(cx - w, cy), chord, places=6)
+        half = math.radians(90 / 2)
+        radius = chord / (2 * math.sin(half))
+        offset = chord / (2 * math.tan(half))
+        cx, cy = (outer_x + w) / 2 + end_y / chord * offset, end_y / 2 + (w - outer_x) / chord * offset
+        self.assertAlmostEqual(math.hypot(cx - outer_x, cy - end_y), radius, places=6)
+        self.assertAlmostEqual(math.hypot(cx - w, cy), radius, places=6)
         a1 = math.degrees(math.atan2(end_y - cy, outer_x - cx))
         a2 = math.degrees(math.atan2(-cy, w - cx))
-        self.assertAlmostEqual(abs(a2 - a1), 60.0, places=5)
+        self.assertAlmostEqual(abs(a2 - a1), 90.0, places=5)
 
     def test_inner_ring_reaches_screen_center(self):
-        # 内圈最内边：半径取圆心到 view 正中心 (w/2, h/2)，这条边穿过屏幕中心。
-        self.assertIn("let inner = hypot(w / 2 - right.x, h / 2 - right.y)", HANDLER)
+        # 内圈最内边：半径取圆心到空格键正中 (w/2, endY)，这条弧与底行的交点落在屏幕水平中心。
+        self.assertIn("let inner = hypot(w / 2 - right.x, endY - right.y)", HANDLER)
         w, h = 390.0, 290.0
         end_y = h - h * 0.16
         outer_x = w * 0.18
         chord = math.hypot(w - outer_x, end_y)
-        k = math.sqrt(3) / 2
-        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
-        inner = math.hypot(w / 2 - cx, h / 2 - cy)
-        self.assertLess(inner, chord)
+        half = math.radians(90 / 2)
+        radius = chord / (2 * math.sin(half))
+        offset = chord / (2 * math.tan(half))
+        cx, cy = (outer_x + w) / 2 + end_y / chord * offset, end_y / 2 + (w - outer_x) / chord * offset
+        inner = math.hypot(w / 2 - cx, end_y - cy)
+        self.assertLess(inner, radius)
         self.assertGreater(inner, 0)
         start = math.degrees(math.atan2(end_y - cy, outer_x - cx)) % 360
-        center_angle = math.degrees(math.atan2(h / 2 - cy, w / 2 - cx)) % 360
-        # 屏幕中心必须在扇区内，否则内圈边画不到那里；内圈起始端点也必须落在键盘可见区。
+        center_angle = math.degrees(math.atan2(end_y - cy, w / 2 - cx)) % 360
+        # 屏幕中心列与底行的交点必须在扇区内，否则内圈弧画不到那里。
         self.assertLessEqual(start, center_angle)
-        self.assertLessEqual(center_angle, start + 60)
+        self.assertLessEqual(center_angle, start + 90)
+        # 内圈弧与底行的交点正好是 (w/2, endY)：到圆心距离等于内半径。
+        self.assertAlmostEqual(math.hypot(w / 2 - cx, end_y - cy), inner)
         ix = cx + inner * math.cos(math.radians(start))
         iy = cy + inner * math.sin(math.radians(start))
         self.assertTrue(0 <= ix <= w and 0 <= iy <= h)
@@ -175,12 +184,14 @@ class SpaceArcFanContract(unittest.TestCase):
         end_y = h - h * 0.16
         outer_x = w * 0.18
         d = math.hypot(w - outer_x, end_y)
-        k = math.sqrt(3) / 2
-        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
+        half = math.radians(90 / 2)
+        radius = d / (2 * math.sin(half))
+        offset = d / (2 * math.tan(half))
+        cx, cy = (outer_x + w) / 2 + end_y / d * offset, end_y / 2 + (w - outer_x) / d * offset
         right_start = math.degrees(math.atan2(end_y - cy, outer_x - cx)) % 360
         left_start = math.degrees(math.atan2(end_y - cy, w - outer_x - cx)) % 360
 
-        r_inner = math.hypot(w / 2 - cx, h / 2 - cy)
+        r_inner = math.hypot(w / 2 - cx, end_y - cy)
         r_divider = (r_inner + d) / 2
 
         def cell(point, radius, side):
@@ -191,36 +202,36 @@ class SpaceArcFanContract(unittest.TestCase):
             base = right_start if side == "right" else left_start
             if side == "right":
                 normalized = degrees + 360 if degrees < base - 180 else degrees
-                if not base <= normalized <= base + 60:
+                if not base <= normalized <= base + 90:
                     return None
                 offset = normalized - base
             else:
                 normalized = degrees - 360 if degrees > base + 180 else degrees
-                if not base - 60 <= normalized <= base:
+                if not base - 90 <= normalized <= base:
                     return None
                 offset = base - normalized
-            index = min(int(offset / 12), 4)
+            index = min(int(offset / 18), 4)
             return (0 if distance < r_divider else 1, index)
 
         # 右盘：内圈取靠中的半径，index 0 朝左下角、index 4 朝右上角。
         r_in = r_inner + (r_divider - r_inner) / 2
-        right_first = (r_in * math.cos(math.radians(right_start + 6)),
-                       r_in * math.sin(math.radians(right_start + 6)))
-        right_last = (r_in * math.cos(math.radians(right_start + 54)),
-                      r_in * math.sin(math.radians(right_start + 54)))
+        right_first = (r_in * math.cos(math.radians(right_start + 9)),
+                       r_in * math.sin(math.radians(right_start + 9)))
+        right_last = (r_in * math.cos(math.radians(right_start + 81)),
+                      r_in * math.sin(math.radians(right_start + 81)))
         self.assertEqual(cell(right_first, r_in, "right"), (0, 0))
         self.assertEqual(cell(right_last, r_in, "right"), (0, 4))
         # 左盘：index 0 靠右下角，index 4 靠左上角。
-        left_first = (r_in * math.cos(math.radians(left_start - 6)),
-                      r_in * math.sin(math.radians(left_start - 6)))
-        left_last = (r_in * math.cos(math.radians(left_start - 54)),
-                     r_in * math.sin(math.radians(left_start - 54)))
+        left_first = (r_in * math.cos(math.radians(left_start - 9)),
+                      r_in * math.sin(math.radians(left_start - 9)))
+        left_last = (r_in * math.cos(math.radians(left_start - 81)),
+                     r_in * math.sin(math.radians(left_start - 81)))
         self.assertEqual(cell(left_first, r_in, "left"), (0, 0))
         self.assertEqual(cell(left_last, r_in, "left"), (0, 4))
         # 外圈：同一角度换成外圈半径，ring 应为 1。
         r_out = (r_divider + d) / 2
-        outer_cell = (r_out * math.cos(math.radians(right_start + 6)),
-                      r_out * math.sin(math.radians(right_start + 6)))
+        outer_cell = (r_out * math.cos(math.radians(right_start + 9)),
+                      r_out * math.sin(math.radians(right_start + 9)))
         self.assertEqual(cell(outer_cell, r_out, "right"), (1, 0))
         # 半径之外不命中。
         self.assertIsNone(cell((d * 2, -d * 2), d, "right"))

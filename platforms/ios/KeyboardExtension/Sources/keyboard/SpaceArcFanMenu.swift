@@ -69,9 +69,9 @@ enum SpaceArcFanLayout {
   }
 
   static let cellsPerRing = 5
-  /// 每盘扫过 60°，五格各占 12°。
-  static let sweep: CGFloat = 60
-  static let cellSweep: CGFloat = 12
+  /// 每盘扫过 90°，五格各占 18°。
+  static let sweep: CGFloat = 90
+  static let cellSweep: CGFloat = 18
 
   /// 两圈等宽：分界取内圈起点与外沿的中点。
   static func radii(inner: CGFloat, outer: CGFloat) -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
