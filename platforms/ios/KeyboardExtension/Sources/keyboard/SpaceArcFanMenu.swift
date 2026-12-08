@@ -29,15 +29,20 @@ struct SpaceArcFanCell: Equatable {
   let action: SpaceArcFanActionKind
 }
 
-/// 扇形几何：圆心落在键盘底角外侧，外弧两端钉在键盘的一对对角上。
-/// 右盘外弧从左下角到右上角，左盘镜像从右下角到左上角；圆心只是镜像参考点。
+/// 扇形几何：圆心钉在键盘底角，外半径到键盘顶边；两圈各 60pt。
+/// 底排按钮那一带的扇形被水平裁掉，起始角取中弧（两圈分界）与裁剪线的交点，三圈共用径向线。
 struct SpaceArcFanGeometry: Equatable {
+  /// 底排按钮占键盘高度的比例，扇形在这一条线以下裁断。
+  static let bottomRowRatio: CGFloat = 0.16
+  /// 每圈宽度。
+  static let ringWidth: CGFloat = 60
+
   let leftCenter: CGPoint
   let rightCenter: CGPoint
-  /// 内圈起点：圆心到键盘底边中点的距离，正好贴着空格键起手的位置。
+  /// 内圈最内弧半径 = 外半径 − 两圈宽度；外圈最外弧半径 = 键盘高度。
   let innerRadius: CGFloat
   let outerRadius: CGFloat
-  /// 右盘 index 0 的起始角（键盘左下角方向），左盘 index 0 从键盘右下角方向递减。
+  /// 右盘 index 0 起始角：中弧与底行裁剪线的交点方向；左盘镜像。
   let rightStart: CGFloat
   let leftStart: CGFloat
 
@@ -48,6 +53,15 @@ struct SpaceArcFanGeometry: Equatable {
   func startAngle(for side: SpaceArcFanSide) -> CGFloat {
     side == .right ? rightStart : leftStart
   }
+
+  /// 底行上沿：扇形在这条线以下裁掉，不盖住底排按钮。
+  var clipY: CGFloat { rightCenter.y * (1 - Self.bottomRowRatio) }
+
+  /// 每盘扫过角度：起始角到顶边（右盘递增到 270°，左盘镜像递减到 270°）。
+  var sweep: CGFloat { 270 - rightStart }
+
+  /// 五等分的每格角度。
+  var cellSweep: CGFloat { sweep / CGFloat(SpaceArcFanLayout.cellsPerRing) }
 
   /// 两圈等宽：分界取内圈起点与外沿的中点。
   func radii() -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
@@ -69,9 +83,7 @@ enum SpaceArcFanLayout {
   }
 
   static let cellsPerRing = 5
-  /// 每盘扫过 90°，五格各占 18°。
-  static let sweep: CGFloat = 90
-  static let cellSweep: CGFloat = 18
+  /// 分格角度随键盘高度变化：每盘从中弧裁剪角扫到顶边，五等分，见 `SpaceArcFanGeometry.sweep/cellSweep`。
 
   /// 两圈等宽：分界取内圈起点与外沿的中点。
   static func radii(inner: CGFloat, outer: CGFloat) -> (inner: CGFloat, divider: CGFloat, outer: CGFloat) {
@@ -82,18 +94,21 @@ enum SpaceArcFanLayout {
   static func angleRange(side: SpaceArcFanSide, index: Int,
                          geometry: SpaceArcFanGeometry) -> (start: CGFloat, end: CGFloat) {
     let base = geometry.startAngle(for: side)
+    let step = geometry.cellSweep
     if side == .right {
-      let start = base + CGFloat(index) * cellSweep
-      return (start, start + cellSweep)
+      let start = base + CGFloat(index) * step
+      return (start, start + step)
     }
-    let end = base - CGFloat(index) * cellSweep
-    return (end - cellSweep, end)
+    let end = base - CGFloat(index) * step
+    return (end - step, end)
   }
 
   /// 某个角度落在第几格；扇形以外返回 nil。
   static func index(at degrees: CGFloat, side: SpaceArcFanSide,
                     geometry: SpaceArcFanGeometry) -> Int? {
     let base = geometry.startAngle(for: side)
+    let sweep = geometry.sweep
+    let step = geometry.cellSweep
     let offset: CGFloat
     if side == .right {
       let normalized = degrees < base - 180 ? degrees + 360 : degrees
@@ -104,7 +119,7 @@ enum SpaceArcFanLayout {
       guard normalized >= base - sweep, normalized <= base else { return nil }
       offset = base - normalized
     }
-    let index = min(Int(offset / cellSweep), cellsPerRing - 1)
+    let index = min(Int(offset / step), cellsPerRing - 1)
     return (0..<cellsPerRing).contains(index) ? index : nil
   }
 
@@ -114,9 +129,11 @@ enum SpaceArcFanLayout {
     return SpaceArcFanCell(ring: ring, index: index, title: entry.0, action: entry.1)
   }
 
-  /// 落点命中哪一格；落在扇形外或半径之外返回 nil（松手不执行动作）。
+  /// 落点命中哪一格；落在扇形外、半径之外或被底行裁掉的区域返回 nil（松手不执行动作）。
   static func cell(at point: CGPoint, side: SpaceArcFanSide,
                    geometry: SpaceArcFanGeometry) -> SpaceArcFanCell? {
+    // 底行按钮那一带被裁掉：内圈首格有一段落在这里，落点不算命中。
+    guard point.y <= geometry.clipY else { return nil }
     let center = geometry.center(for: side)
     let dx = point.x - center.x
     let dy = point.y - center.y
@@ -203,6 +220,10 @@ final class SpaceArcFanMenuView: UIView {
     UIRectFillUsingBlendMode(rect, .clear)
     // 15% 遮罩在独立的 dimView 上用 layer 合成，不在这里铺：不透明 layer 上会把半透明黑画成纯黑。
     guard geometry.outerRadius > 0 else { return }
+    // 底行按钮那一条水平带裁掉：扇环底边是裁剪线本身，不是径向线。
+    // 内圈首格有一段落在这里，裁掉后三圈共用同一组径向线、不盖住底排按钮。
+    UIRectClip(CGRect(x: rect.minX, y: rect.minY, width: rect.width,
+                      height: max(0, geometry.clipY - rect.minY)))
     let centerPoint = geometry.center(for: side)
     let r = geometry.radii()
     // 与键盘按键、App 里的键盘预览读同一份皮肤 token：自定义皮肤、季节主题和原生系统键盘都跟着变。
@@ -233,7 +254,7 @@ final class SpaceArcFanMenuView: UIView {
         let center = SpaceArcFanLayout.centerPoint(of: cell, side: side, geometry: geometry)
         // 越靠圆心弧长越短：按这格的弦长收字号，四字标题不会压到格线上。
         let radius = SpaceArcFanLayout.labelRadius(of: cell, radii: r)
-        let chord = 2 * radius * sin(SpaceArcFanLayout.cellSweep / 2 * CGFloat.pi / 180)
+        let chord = 2 * radius * sin(geometry.cellSweep / 2 * CGFloat.pi / 180)
         let title = NSString(string: cell.title)
         let font = Self.labelFont(for: title, fitting: chord * 0.86)
         let attributes: [NSAttributedString.Key: Any] = [
