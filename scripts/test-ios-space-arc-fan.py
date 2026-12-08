@@ -43,46 +43,58 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("let offset: CGFloat", MENU)
         self.assertIn("offset = base - normalized", MENU)
 
-    def test_outer_arc_pinned_to_keyboard_corners(self):
-        # 外弧两端钉在键盘左下角与右上角：弦长 = 对角线，60° 张角下 R = D。
-        self.assertIn("let diagonal = hypot(w, h)", HANDLER)
-        self.assertIn("let right = CGPoint(x: w / 2 + k * h, y: h / 2 + k * w)", HANDLER)
-        self.assertIn("let left = CGPoint(x: w / 2 - k * h, y: h / 2 + k * w)", HANDLER)
-        self.assertIn("outerRadius: diagonal", HANDLER)
+    def test_outer_arc_pinned_to_bottom_row_and_top_corner(self):
+        # 外圈最外边：底行 123/符 之间 (0.18w, h−底行高) → 顶角 (w, 0)；弦长作外半径，60° 张角。
+        self.assertIn("let bottomRow = h * 0.16", HANDLER)
+        self.assertIn("let endY = h - bottomRow", HANDLER)
+        self.assertIn("let outerX = w * 0.18", HANDLER)
+        self.assertIn("let chord = hypot(w - outerX, endY)", HANDLER)
+        self.assertIn("let nx = endY * k", HANDLER)
+        self.assertIn("let ny = (w - outerX) * k", HANDLER)
+        self.assertIn("let right = CGPoint(x: (outerX + w) / 2 + nx, y: endY / 2 + ny)", HANDLER)
+        self.assertIn("let left = CGPoint(x: w - right.x, y: right.y)", HANDLER)
+        self.assertIn("outerRadius: chord", HANDLER)
         self.assertIn("let k = (3 as CGFloat).squareRoot() / 2", HANDLER)
         # 圆心只从 bounds 算，不再依赖发送键 / 123 键锚点。
         self.assertNotIn("spaceArcFanAnchorKeys()", HANDLER)
         self.assertNotIn("func spaceArcFanAnchorKeys", CONTROLLER)
-        # 按典型 iPhone 竖屏尺寸验一遍：半径 = 对角线，圆心外移后两端到圆心距离都等于半径。
+        # 按典型 iPhone 竖屏尺寸验一遍：外弧两端到圆心距离都等于半径，张角 60°。
         w, h = 390.0, 290.0
-        d = math.hypot(w, h)
+        end_y = h - h * 0.16
+        outer_x = w * 0.18
+        chord = math.hypot(w - outer_x, end_y)
         k = math.sqrt(3) / 2
-        cx, cy = w / 2 + k * h, h / 2 + k * w
-        self.assertAlmostEqual(math.hypot(cx, cy - h), d, places=6)     # 左下角
-        self.assertAlmostEqual(math.hypot(cx - w, cy), d, places=6)     # 右上角
-        # 两角的张角应为 60°。
-        a1 = math.degrees(math.atan2(h - cy, -cx))
+        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
+        self.assertAlmostEqual(math.hypot(cx - outer_x, cy - end_y), chord, places=6)
+        self.assertAlmostEqual(math.hypot(cx - w, cy), chord, places=6)
+        a1 = math.degrees(math.atan2(end_y - cy, outer_x - cx))
         a2 = math.degrees(math.atan2(-cy, w - cx))
         self.assertAlmostEqual(abs(a2 - a1), 60.0, places=5)
 
-    def test_rings_are_equidistant(self):
-        # 两圈等宽：内圈起点贴键盘底边中点，分界取内圈与外沿的中点。
+    def test_inner_ring_reaches_screen_center(self):
+        # 内圈最内边：半径取圆心到 view 正中心 (w/2, h/2)，这条边穿过屏幕中心。
+        self.assertIn("let inner = hypot(w / 2 - right.x, h / 2 - right.y)", HANDLER)
+        w, h = 390.0, 290.0
+        end_y = h - h * 0.16
+        outer_x = w * 0.18
+        chord = math.hypot(w - outer_x, end_y)
+        k = math.sqrt(3) / 2
+        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
+        inner = math.hypot(w / 2 - cx, h / 2 - cy)
+        self.assertLess(inner, chord)
+        self.assertGreater(inner, 0)
+        start = math.degrees(math.atan2(end_y - cy, outer_x - cx)) % 360
+        center_angle = math.degrees(math.atan2(h / 2 - cy, w / 2 - cx)) % 360
+        # 屏幕中心必须在扇区内，否则内圈边画不到那里；内圈起始端点也必须落在键盘可见区。
+        self.assertLessEqual(start, center_angle)
+        self.assertLessEqual(center_angle, start + 60)
+        ix = cx + inner * math.cos(math.radians(start))
+        iy = cy + inner * math.sin(math.radians(start))
+        self.assertTrue(0 <= ix <= w and 0 <= iy <= h)
+        # 两圈等宽：分界取内圈与外沿的中点。
         self.assertIn("(inner, (inner + outer) / 2, outer)", MENU)
         self.assertIn("func radii() -> (inner: CGFloat, divider: CGFloat, outer: CGFloat)", MENU)
         self.assertIn("SpaceArcFanLayout.radii(inner: innerRadius, outer: outerRadius)", MENU)
-        self.assertIn("let bottomMid = CGPoint(x: w / 2, y: h)", HANDLER)
-        self.assertIn("let inner = hypot(right.x - bottomMid.x, right.y - bottomMid.y)", HANDLER)
-        # 内圈起点必须落在键盘内：按典型尺寸算它小于外沿，且圆心到底边中点的距离可见。
-        w, h = 390.0, 290.0
-        d = math.hypot(w, h)
-        k = math.sqrt(3) / 2
-        cx, cy = w / 2 + k * h, h / 2 + k * w
-        inner = math.hypot(cx - w / 2, cy - h)
-        divider = (inner + d) / 2
-        self.assertLess(inner, divider)
-        self.assertAlmostEqual(divider - inner, d - divider)
-        self.assertLess(inner, d)
-        self.assertGreater(inner, 0)
 
     def test_label_font_follows_cell_chord(self):
         # 越靠圆心弦长越短：字号按格子的弦长往下收，长标题不压格线。
@@ -158,15 +170,17 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("ring: distance < r.divider ? 0 : 1", MENU)
 
         # 同一套公式的边界：index 0 都靠空格，360° 落在左盘第一格而不是最后一格。
-        # 右盘 203.1° 起、左盘 336.9° 起；以典型尺寸算出的起始角为准。
+        # 以典型尺寸算出的起始角为准：右盘指底行外边起点，左盘指镜像的外边起点。
         w, h = 390.0, 290.0
-        d = math.hypot(w, h)
+        end_y = h - h * 0.16
+        outer_x = w * 0.18
+        d = math.hypot(w - outer_x, end_y)
         k = math.sqrt(3) / 2
-        cx, cy = w / 2 + k * h, h / 2 + k * w
-        right_start = math.degrees(math.atan2(h / 2 - k * w, -cx)) % 360
-        left_start = math.degrees(math.atan2(h / 2 - k * w, cx)) % 360
+        cx, cy = (outer_x + w) / 2 + end_y * k, end_y / 2 + (w - outer_x) * k
+        right_start = math.degrees(math.atan2(end_y - cy, outer_x - cx)) % 360
+        left_start = math.degrees(math.atan2(end_y - cy, w - outer_x - cx)) % 360
 
-        r_inner = math.hypot(cx - w / 2, cy - h)
+        r_inner = math.hypot(w / 2 - cx, h / 2 - cy)
         r_divider = (r_inner + d) / 2
 
         def cell(point, radius, side):

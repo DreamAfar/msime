@@ -46,27 +46,33 @@ extension KeyboardViewController {
     }
   }
 
-  /// 外弧两端钉在键盘左下角与右上角：两角的弦长就是键盘对角线 D，60° 张角的外半径 R = D。
-  /// 圆心取弦中点沿法线往底角外侧移 R·cos30°（√3/2 个对角分量）；左盘按竖轴镜像。
-  /// 内圈起点贴键盘底边中点（空格键起手处），两圈在这段半径里等宽。尺寸变化时重算，不依赖按键位置。
+  /// 两条定位线（右盘，左盘竖轴镜像）：外圈的最外边落在底行 123/符 两键之间到顶角的弦上，
+  /// 内圈的最内边落在底行空格键的正中（屏幕水平中心）到同一顶角的射线上。两条都是 60° 扇形，
+  /// 共用右上角作外端、共用键盘外的同一个圆心：外端顶角定圆心与外半径，内边过空格键正中定内半径。
   private func spaceArcFanGeometry() -> SpaceArcFanGeometry? {
     let w = view.bounds.width
     let h = view.bounds.height
     guard w > 0, h > 0 else { return nil }
-    let diagonal = hypot(w, h)
+    // 底行（123/符/空格/中/搜索 一排）约占键盘高度的 16%，两条边的起点都落在这排的上沿。
+    let bottomRow = h * 0.16
+    let endY = h - bottomRow
+    // 123 与符两键之间约在键盘宽度的 18%，外圈最外边从这里起（底行上沿）。
+    let outerX = w * 0.18
+    // 外端顶角 (w, 0) 与外边起点 (outerX, endY) 定 60° 扇形：弦长即外半径，圆心沿法线外移 R·cos30°。
+    let chord = hypot(w - outerX, endY)
     let k = (3 as CGFloat).squareRoot() / 2
-    let right = CGPoint(x: w / 2 + k * h, y: h / 2 + k * w)
-    let left = CGPoint(x: w / 2 - k * h, y: h / 2 + k * w)
-    // 内圈起点取右盘圆心到底边中点的距离；两盘镜像，到各自底边中点的距离相同。
-    let bottomMid = CGPoint(x: w / 2, y: h)
-    let inner = hypot(right.x - bottomMid.x, right.y - bottomMid.y)
-    // 起始角都指向靠空格的那一角：右盘指左下角，左盘指右下角；归一化到 0–360。
-    let dy = h / 2 - k * w
+    let nx = endY * k
+    let ny = (w - outerX) * k
+    let right = CGPoint(x: (outerX + w) / 2 + nx, y: endY / 2 + ny)
+    let left = CGPoint(x: w - right.x, y: right.y)
+    // 内半径取圆心到 view 正中心 (w/2, h/2) 的距离，内圈最内边正好穿过屏幕中心。
+    let inner = hypot(w / 2 - right.x, h / 2 - right.y)
+    // 起始角都指向底行那一端：右盘指外边起点，左盘指镜像的外边起点；归一化到 0–360。
     let normalize: (CGFloat) -> CGFloat = { $0 < 0 ? $0 + 360 : $0 }
-    let rightStart = normalize(atan2(dy, -(w / 2 + k * h)) * 180 / CGFloat.pi)
-    let leftStart = normalize(atan2(dy, w / 2 + k * h) * 180 / CGFloat.pi)
+    let rightStart = normalize(atan2(endY - right.y, outerX - right.x) * 180 / CGFloat.pi)
+    let leftStart = normalize(atan2(endY - left.y, w - outerX - left.x) * 180 / CGFloat.pi)
     return SpaceArcFanGeometry(leftCenter: left, rightCenter: right, innerRadius: inner,
-                               outerRadius: diagonal, rightStart: rightStart, leftStart: leftStart)
+                               outerRadius: chord, rightStart: rightStart, leftStart: leftStart)
   }
 
   /// 换格才振，沿用键盘设置里的「按键振动」开关与强度，不另造一套触觉。
