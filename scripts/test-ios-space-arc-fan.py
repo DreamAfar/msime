@@ -15,12 +15,16 @@ KEYBOARD = ROOT / "platforms/ios/KeyboardExtension/Sources/keyboard"
 MENU = (KEYBOARD / "SpaceArcFanMenu.swift").read_text(encoding="utf-8")
 CONTROLLER = (KEYBOARD / "KeyboardViewController.swift").read_text(encoding="utf-8")
 HANDLER = (KEYBOARD / "KeyboardViewController+SpaceArcFan.swift").read_text(encoding="utf-8")
+SHARED = ROOT / "platforms/ios/SharedUI"
+PREF = (SHARED / "preferences/SpaceArcFanPreference.swift").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "platforms/ios/App/Sources/keyboard/SpaceArcFanSettingsView.swift").read_text(encoding="utf-8")
 
 
 class SpaceArcFanContract(unittest.TestCase):
     def test_two_rings_four_cells_with_fixed_order(self):
-        self.assertIn('("候选译文", .translation), ("复制", .copy), ("粘贴", .paste), ("全选", .selectAll)', MENU)
-        self.assertIn('("剪切", .cut), ("常用语", .phrases), ("剪贴板", .clipboard), ("表情", .emoji)', MENU)
+        self.assertIn('"translation", "copy", "paste", "selectAll", "cut", "phrases", "clipboard", "emoji"', PREF)
+        self.assertIn('("translation", "候选译文"), ("copy", "复制"), ("paste", "粘贴"), ("selectAll", "全选"),', PREF)
+        self.assertIn('("cut", "剪切"), ("phrases", "常用语"), ("clipboard", "剪贴板"), ("emoji", "表情")', PREF)
         self.assertIn("static let cellsPerRing = 4", MENU)
         for kind in ("translation", "copy", "paste", "selectAll", "cut", "phrases", "clipboard", "emoji"):
             self.assertIn("case .{}:".format(kind), CONTROLLER, kind)
@@ -41,8 +45,53 @@ class SpaceArcFanContract(unittest.TestCase):
 
     def test_radius_reaches_Keyboard_top_edge(self):
         self.assertIn("(outer * 0.34, outer * 0.67, outer)", MENU)
-        self.assertIn("outerRadius: max(0, center.y - 8)", HANDLER)
-        self.assertIn("space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY), to: view)", HANDLER)
+        self.assertIn("let outer = max(140, bottom - 8)", HANDLER)
+        # 圆心不再是空格中心：右手锚发送键、左手锚 123 键，两键上沿让扇环底边与空格顶部齐平。
+        self.assertIn("let rightCenter: CGPoint", MENU)
+        self.assertIn("let leftCenter: CGPoint", MENU)
+        self.assertIn("returnKeys.first(where: { !$0.isHidden })", HANDLER)
+        self.assertIn("layoutToggleButton, !toggle.isHidden", HANDLER)
+        self.assertIn("y: enter.bounds.minY", HANDLER)
+        self.assertIn("y: toggle.bounds.minY", HANDLER)
+        self.assertNotIn("space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY)", HANDLER)
+
+    def test_left_right_anchors_follow_swipe_direction(self):
+        # 方向由横向位移决定，右滑用发送键圆心、左滑用 123 键圆心，切换时按当前 side 重新取圆心。
+        self.assertIn("side = translation.x >= 0 ? .right : .left", MENU)
+        self.assertIn("geometry.center(for: side)", MENU)
+        self.assertIn("func center(for side: SpaceArcFanSide) -> CGPoint", MENU)
+        self.assertIn("side == .right ? rightCenter : leftCenter", MENU)
+        self.assertIn("let right = enter.convert", HANDLER)
+        self.assertIn("let left = toggle.convert", HANDLER)
+
+    def test_redraw_clears_old_menu_and_overlay(self):
+        # clear 色配普通填充不会擦像素，必须走 .clear 混合模式，否则左右两盘和高亮会叠在一起。
+        self.assertIn("UIRectFillUsingBlendMode(rect, .clear)", MENU)
+        self.assertIn("if changed { setNeedsDisplay() }", MENU)
+        self.assertIn("menuView.configure(side: side, center: geometry.center(for: side)", MENU)
+        self.assertIn("static let dimAlpha: CGFloat = 0.15", MENU)
+        self.assertIn("UIColor.black.withAlphaComponent(Self.dimAlpha).setFill()", MENU)
+        self.assertIn("UIRectFill(rect)", MENU)
+
+    def test_background_alpha_setting_reaches_menu(self):
+        self.assertIn('static let backgroundAlphaKey = "keyboard.spaceArcFan.backgroundAlpha"', PREF)
+        self.assertIn("static let defaultBackgroundPercent = 80", PREF)
+        self.assertIn("static let backgroundPercentRange = 30...100", PREF)
+        self.assertIn("static var backgroundAlpha: Double { Double(backgroundPercent) / 100 }", PREF)
+        self.assertIn("CGFloat(SpaceArcFanPreference.backgroundAlpha)", MENU)
+        self.assertIn("alpha != self.backgroundAlpha", MENU)
+        self.assertIn("skin.keyBackground.withAlphaComponent(backgroundAlpha)", MENU)
+        self.assertIn("skin.actionBackground.withAlphaComponent(backgroundAlpha)", MENU)
+
+    def test_settings_page_and_preference_are_wired(self):
+        self.assertIn('static let actionsKey = "keyboard.spaceArcFan.actions"', PREF)
+        self.assertIn("static var keys: [String] { [actionsKey, backgroundAlphaKey] }", PREF)
+        self.assertIn("ids.allSatisfy", PREF)
+        self.assertIn("set { storedActions = newValue.joined(separator: \",\") }", SETTINGS)
+        self.assertIn("next[index] = value", SETTINGS)
+        self.assertIn("backgroundPercent = Int($0.rounded())", SETTINGS)
+        self.assertIn("SpaceArcFanSettingsView()", (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardLayoutSettingsView.swift").read_text(encoding="utf-8"))
+        self.assertIn("SpaceArcFanPreference.keys", (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardSettingsReset.swift").read_text(encoding="utf-8"))
 
     def test_hit_test_uses_polar_ring_and_angle(self):
         self.assertIn("let distance = hypot(dx, dy)", MENU)

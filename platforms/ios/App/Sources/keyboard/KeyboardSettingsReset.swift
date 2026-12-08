@@ -24,7 +24,7 @@ enum KeyboardSettingsResetScope: String, CaseIterable, Identifiable {
     case .keyLayout:
       "各类键盘的底行样式、顶部数字行、符号栏和三个隐藏按键开关"
     case .layout:
-      "手势、按键反馈、快捷符号、高度与间距、逐键滑动；不改中文键盘和双拼、五笔键位"
+      "手势、按键反馈、快捷符号、高度与间距、逐键滑动、扇形菜单；不改中文键盘和双拼、五笔键位"
     case .candidate:
       "候选与编码字号、字体、候选栏大小、每页候选数和候选内容；不动云候选服务"
     case .toolbar:
@@ -94,7 +94,7 @@ enum KeyboardSettingsResetScope: String, CaseIterable, Identifiable {
               LetterHoldPreference.enabledKey, LetterSwipePreference.key, LetterHoldPreference.key,
               BottomKeySwipePreference.key,
               KeyboardFeedbackPreference.soundKey, KeyboardFeedbackPreference.hapticsKey,
-              KeyboardFeedbackPreference.strengthKey]
+              KeyboardFeedbackPreference.strengthKey] + SpaceArcFanPreference.keys
     case .candidate:
       return [CloudCandidatePreference.key, CandidatePageSizePreference.key,
               CandidatePanelStylePreference.key, CandidatePanelChipOpacityPreference.key,

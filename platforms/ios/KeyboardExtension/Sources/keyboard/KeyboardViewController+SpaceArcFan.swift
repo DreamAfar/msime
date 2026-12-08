@@ -28,10 +28,8 @@ extension KeyboardViewController {
     case .began:
       // 按下空格时按键自己已经按设置振过一次，这里只预热，避免第一次换格时振动慢半拍。
       if hapticsEnabled { keyFeedback.prepare() }
-      let center = space.convert(CGPoint(x: space.bounds.midX, y: space.bounds.midY), to: view)
-      // 外沿收到键盘顶边，留 8pt 余量；内圈半径由布局按外沿比例算。
-      spaceArcFan.begin(center: center, outerRadius: max(0, center.y - 8),
-                        translation: pan.translation(in: view), in: view)
+      guard let geometry = spaceArcFanGeometry() else { return }
+      spaceArcFan.begin(geometry: geometry, translation: pan.translation(in: view), in: view)
     case .changed:
       spaceArcFan.move(translation: pan.translation(in: view), point: pan.location(in: view))
       arcFanFeedbackIfNeeded(spaceArcFan.cell(at: pan.location(in: view)))
@@ -46,6 +44,19 @@ extension KeyboardViewController {
     default:
       break
     }
+  }
+
+  /// 右手以发送键、左手以 123 键为圆心参考，圆心上移到两键的上沿，扇形最底边正好与空格顶部齐平。
+  /// 两键只是镜像参考点，这次触摸已被扇形 pan 接管，不会触发它们本来的动作。
+  /// 外沿收到键盘顶边留 8pt，内圈与分界半径由布局按外沿比例切。
+  private func spaceArcFanGeometry() -> SpaceArcFanGeometry? {
+    guard let enter = returnKeys.first(where: { !$0.isHidden }),
+          let toggle = layoutToggleButton, !toggle.isHidden else { return nil }
+    let right = enter.convert(CGPoint(x: enter.bounds.midX, y: enter.bounds.minY), to: view)
+    let left = toggle.convert(CGPoint(x: toggle.bounds.midX, y: toggle.bounds.minY), to: view)
+    let bottom = max(right.y, left.y)
+    let outer = max(140, bottom - 8)
+    return SpaceArcFanGeometry(leftCenter: left, rightCenter: right, outerRadius: outer)
   }
 
   /// 换格才振，沿用键盘设置里的「按键振动」开关与强度，不另造一套触觉。
