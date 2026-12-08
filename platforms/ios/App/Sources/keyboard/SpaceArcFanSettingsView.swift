@@ -9,11 +9,8 @@ struct SpaceArcFanSettingsView: View {
   private var backgroundPercent = SpaceArcFanPreference.defaultBackgroundPercent
 
   private var actions: [String] {
-    get {
-      let ids = storedActions.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-      return ids.count == SpaceArcFanPreference.defaultActionIDs.count ? ids : SpaceArcFanPreference.defaultActionIDs
-    }
-    set { storedActions = newValue.joined(separator: ",") }
+    let ids = storedActions.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+    return ids.count == SpaceArcFanPreference.defaultActionIDs.count ? ids : SpaceArcFanPreference.defaultActionIDs
   }
 
   var body: some View {
@@ -27,7 +24,7 @@ struct SpaceArcFanSettingsView: View {
                             selection: Binding(get: { actions[index] }, set: { value in
                               var next = actions
                               next[index] = value
-                              actions = next
+                              storedActions = next.joined(separator: ",")
                             }),
                             sheetTitle: "\(ring)第 \(slot) 格", identifier: "spaceArcFanAction\(index)")
             if index == 3 { DesignDivider() }

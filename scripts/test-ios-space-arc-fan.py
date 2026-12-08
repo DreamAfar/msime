@@ -88,7 +88,10 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn('static let actionsKey = "keyboard.spaceArcFan.actions"', PREF)
         self.assertIn("static var keys: [String] { [actionsKey, backgroundAlphaKey] }", PREF)
         self.assertIn("ids.allSatisfy", PREF)
-        self.assertIn("set { storedActions = newValue.joined(separator: \",\") }", SETTINGS)
+        # SwiftUI View 是 struct：计算属性带 setter 时在里面写回会报 'self' is immutable，
+        # 因此 actions 只读，Binding.set 直接写 @AppStorage 的 storedActions。
+        self.assertIn("storedActions = next.joined(separator: \",\")", SETTINGS)
+        self.assertNotIn("actions = next", SETTINGS)
         self.assertIn("next[index] = value", SETTINGS)
         self.assertIn("backgroundPercent = Int($0.rounded())", SETTINGS)
         self.assertIn("SpaceArcFanSettingsView()", (ROOT / "platforms/ios/App/Sources/keyboard/KeyboardLayoutSettingsView.swift").read_text(encoding="utf-8"))
