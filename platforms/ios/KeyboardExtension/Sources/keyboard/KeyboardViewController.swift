@@ -417,7 +417,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private var symbolKeyFaces: [(key: UIButton, ascii: String, chinese: String)] = []
   /// 符号页第三排的 `=` 键：藏文方案下换成威利叠写用的 `+`（见 `symbolRowKey`）。
   private weak var tibetanPlusKey: UIButton?
-  private var layoutToggleButton: UIButton?
+  /// fileprivate 供 `KeyboardViewController+SpaceArcFan.swift` 取左手圆心（123 键上沿）。
+  fileprivate var layoutToggleButton: UIButton?
   private weak var shiftButton: UIButton?
   private weak var enterButton: UIButton?
   /// iPad 键盘专有的键（`TabletLetterLayout`）：第一排字母末尾的 ⌫、第二排末尾的回车，以及 ，。 之后的第二个 ⇧，同时隐藏手机第三排的 ⌫。在手机上这些键都留在各自的行里，处于隐藏状态。
@@ -6961,7 +6962,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// 底行的回车、iPad 第二排字母上的回车（`TabletLetterLayout`）和九键「右侧大回车」的回车（`tallReturnKey`）；同一时间只显示其中一个，键面相同。
-  private var returnKeys: [UIButton] {
+  /// fileprivate 供 `KeyboardViewController+SpaceArcFan.swift` 取右手圆心（发送键上沿）。
+  fileprivate var returnKeys: [UIButton] {
     [enterButton, tabletReturnKey, tallReturnKey].compactMap { $0 }
   }
 

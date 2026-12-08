@@ -6,6 +6,7 @@
 """
 
 import math
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -179,6 +180,16 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertEqual(MENU.count("lastFeedbackCell = nil"), 2)
         # 振动相关项只在支持的设备上出现：这里没有绕过 KeyboardFeedbackPreference 直接建 generator。
         self.assertNotIn("UIImpactFeedbackGenerator(", HANDLER)
+
+    def test_key_anchors_are_visible_to_the_extension(self):
+        # 圆心取发送键 / 123 键上沿，这两个属性在主文件和 extension 两个文件里，不能用 private。
+        self.assertIn("fileprivate var layoutToggleButton: UIButton?", CONTROLLER)
+        self.assertIn("fileprivate var returnKeys: [UIButton]", CONTROLLER)
+        # 不能只写 assertNotIn("private var ...")：fileprivate 里也含这段子串。
+        self.assertIsNone(re.search(r"(?<![A-Za-z])private var layoutToggleButton", CONTROLLER))
+        self.assertIsNone(re.search(r"(?<![A-Za-z])private var returnKeys", CONTROLLER))
+        self.assertIn("returnKeys.first(where: { !$0.isHidden })", HANDLER)
+        self.assertIn("layoutToggleButton, !toggle.isHidden", HANDLER)
 
     def test_release_commits_highlighted_cell_only(self):
         self.assertIn("let cell = spaceArcFan.cell(at: pan.location(in: view))", HANDLER)
