@@ -54,10 +54,16 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("let offset: CGFloat", MENU)
         self.assertIn("offset = base - normalized", MENU)
 
-    def test_center_at_keyboard_bottom_corners(self):
-        # 圆心钉在键盘底角 (w,h)/(0,h)，外半径到键盘顶边 = h；两圈各 60pt。
-        self.assertIn("let right = CGPoint(x: w, y: h)", HANDLER)
-        self.assertIn("let left = CGPoint(x: 0, y: h)", HANDLER)
+    def test_center_follows_swipe_start(self):
+        # 横屏键盘够宽时圆心跟着起点走：右盘 = 起点 + 半径（再内缩 leadingRatio），左盘镜像；
+        # 竖屏键盘宽不到两个半径，圆心退回底角，行为和改动前一致。
+        self.assertIn("private func spaceArcFanGeometry(start: CGPoint) -> SpaceArcFanGeometry?", HANDLER)
+        self.assertIn("let followsStart = w >= 2 * h", HANDLER)
+        self.assertIn("let offset = h * (1 - SpaceArcFanGeometry.leadingRatio)", HANDLER)
+        self.assertIn("let rightX = followsStart ? min(w, max(h, start.x + offset)) : w", HANDLER)
+        self.assertIn("let leftX = followsStart ? min(w - h, max(0, start.x - offset)) : 0", HANDLER)
+        self.assertIn("static let leadingRatio: CGFloat = 0.25", MENU)
+        self.assertIn("spaceArcFanGeometry(start: start)", HANDLER)
         self.assertIn("let ringWidth = SpaceArcFanGeometry.ringWidth", HANDLER)
         self.assertIn("innerRadius: h - 2 * ringWidth, outerRadius: h", HANDLER)
         self.assertIn("static let ringWidth: CGFloat = 60", MENU)
@@ -66,13 +72,45 @@ class SpaceArcFanContract(unittest.TestCase):
         # 旧几何（外移圆心、弦长定半径）必须彻底退场。
         for gone in ("let topInset", "let chord = hypot", "let halfAngle", "let outerX"):
             self.assertNotIn(gone, HANDLER, gone)
-        w, h = 390.0, 290.0
-        right, left = (w, h), (0.0, h)
-        self.assertEqual(right[1], h)  # 圆心到底边
-        self.assertAlmostEqual(h - 2 * 60, 170.0)  # 内半径
-        self.assertAlmostEqual(h - 60, 230.0)  # 分界（中弧）
-        # 外弧顶端正落键盘顶边 (w, 0)，不越界。
-        self.assertAlmostEqual(right[1] - h, 0.0)
+
+        def centers(w, h, sx):
+            follow = w >= 2 * h
+            offset = h * (1 - 0.25)
+            rx = min(w, max(h, sx + offset)) if follow else w
+            lx = min(w - h, max(0, sx - offset)) if follow else 0.0
+            return rx, lx
+
+        # 横屏 932×220、起点 373：扇面左沿落在起点左侧 0.25R = 55pt，右沿仍在键盘内。
+        w, h, sx = 932.0, 220.0, 373.0
+        rx, lx = centers(w, h, sx)
+        self.assertAlmostEqual(rx, 538.0, places=6)
+        self.assertAlmostEqual(sx - (rx - h), 55.0, places=6)
+        self.assertGreaterEqual(rx - h, 0.0)
+        self.assertLessEqual(rx, w)
+        # 左盘镜像：起点落在扇面右沿内侧 55pt。
+        self.assertAlmostEqual(lx + h - sx, 55.0, places=6)
+        self.assertLessEqual(lx + h, w)
+        # 手指横滑 78 / 150pt、上移 130pt 后仍在扇面角度区间内（270° 是上限，再多就出界）。
+        inset = math.degrees(math.asin(h * 0.16 / (h - 60)))
+        a0 = 180 + inset
+        for lateral in (78.0, 150.0):
+            angle = math.degrees(math.atan2(-130.0, sx + lateral - rx)) % 360
+            self.assertGreaterEqual(angle, a0, lateral)
+            self.assertLessEqual(angle, 270.0, lateral)
+        # 内缩再多就出界：0.4R 时同样的 150pt 横滑越过 270°。
+        rx_wide = min(w, max(h, sx + h * 0.6))
+        self.assertGreater(math.degrees(math.atan2(-130.0, sx + 150.0 - rx_wide)) % 360, 270.0)
+        # 起点贴边时 clamp 到扇面完整落在键盘内的范围。
+        self.assertEqual(centers(w, h, 0.0)[0], h)
+        self.assertEqual(centers(w, h, w)[0], w)
+        self.assertEqual(centers(w, h, w)[1], w - h)
+
+        # 竖屏 390×290：宽不到两个半径（580），圆心退回底角，扇面仍从上到下铺满。
+        self.assertFalse(390.0 >= 2 * 290.0)
+        self.assertEqual(centers(390.0, 290.0, 150.0), (390.0, 0.0))
+        self.assertEqual(centers(390.0, 290.0, 270.0), (390.0, 0.0))
+        self.assertAlmostEqual(290.0 - 2 * 60, 170.0)  # 内半径
+        self.assertAlmostEqual(290.0 - 60, 230.0)  # 分界（中弧）
 
     def test_bottom_row_clipped_and_middle_arc_divides(self):
         # 底行那条水平带裁掉：绘制 UIRectClip + 命中 guard，两条路径都要有。
@@ -129,12 +167,65 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("private static func labelFont(for title: NSString, fitting width: CGFloat) -> UIFont", MENU)
         self.assertIn("cell.ring == 0 ? (r.inner + r.divider) / 2 : (r.divider + r.outer) / 2", MENU)
 
-    def test_left_right_anchors_follow_swipe_direction(self):
-        # 方向由横向位移决定，起手按当前 side 取对应盘的几何；切换时重画整个盘。
-        self.assertIn("side = translation.x >= 0 ? .right : .left", MENU)
-        self.assertIn("geometry.center(for: side)", MENU)
-        self.assertIn("func center(for side: SpaceArcFanSide) -> CGPoint", MENU)
-        self.assertIn("side == .right ? rightCenter : leftCenter", MENU)
+    def test_direction_waits_for_distance_then_follows_trajectory(self):
+        # 方向由「起点→当前点」这条弦决定，不是起手几 pt 的横向抖动：起手那点位移会先闪错盘。
+        self.assertIn("static let activationRatio: CGFloat = 0.2", MENU)
+        self.assertIn("var activationDistance: CGFloat { rightCenter.y * Self.activationRatio }", MENU)
+        self.assertIn("guard span >= geometry.activationDistance else { return nil }", MENU)
+        self.assertIn("let lean = dx / span", MENU)
+        self.assertIn("static let leanThreshold: CGFloat = 0.10", MENU)
+        self.assertIn("guard abs(lean) > Self.leanThreshold else {", MENU)
+        self.assertIn("let candidate: SpaceArcFanSide = lean > 0 ? .right : .left", MENU)
+        self.assertIn("return pendingFrames >= Self.confirmFrames ? candidate : nil", MENU)
+        # 旧判据必须彻底退场：起手即时显示 + 40pt 处按 translation.x 翻盘。
+        self.assertNotIn("side = translation.x >= 0 ? .right : .left", MENU)
+        self.assertNotIn("sideLocked", MENU)
+        self.assertNotIn("hypot(translation.x, translation.y) > 40", MENU)
+
+        # 实测两条拇指轨迹（右手向右弯、左手向左弯）：58pt 处弦的横向偏离已足够定方向。
+        w, h = 390.0, 290.0
+        activation = h * 0.2
+        self.assertAlmostEqual(activation, 58.0)
+        right = ((386.0, 547.0), (399.8, 490.7))   # 起点 → 58pt 弧长处
+        left = ((492.0, 561.0), (478.0, 504.7))
+        for label, (start, point), expected in (("右手", right, "right"), ("左手", left, "left")):
+            dx, dy = point[0] - start[0], point[1] - start[1]
+            span = math.hypot(dx, dy)
+            self.assertGreaterEqual(span, activation - 0.5, label)
+            lean = dx / span
+            self.assertGreater(abs(lean), 0.10, label)  # 过得了死区
+            self.assertEqual("right" if lean > 0 else "left", expected, label)
+        # 纯竖直上滑没有横向偏离：不判向，菜单不出。
+        pure = abs(0.0 / 58.0)
+        self.assertLess(pure, 0.10)
+
+    def test_menu_stays_hidden_until_direction_resolved(self):
+        # 方向定下来之前不弹菜单：begin 只接管手势，dimView/menuView 都保持隐藏。
+        self.assertIn("func begin(geometry: SpaceArcFanGeometry, start: CGPoint, in parent: UIView)", MENU)
+        self.assertIn("tracking = true", MENU)
+        self.assertIn("startPoint = start", MENU)
+        begin_body = MENU[MENU.index("func begin(geometry: SpaceArcFanGeometry, start: CGPoint"):]
+        begin_body = begin_body[:begin_body.index("func move(point: CGPoint)")]
+        self.assertIn("isActive = false", begin_body)
+        self.assertIn("dimView.isHidden = true", begin_body)
+        self.assertIn("menuView.isHidden = true", begin_body)
+        self.assertNotIn("dimView.isHidden = false", begin_body)
+        # 方向解析成功才在 show 里显示。
+        show_body = MENU[MENU.index("private func show(side: SpaceArcFanSide)"):]
+        show_body = show_body[:show_body.index("func cell(at point: CGPoint)")]
+        self.assertIn("isActive = true", show_body)
+        self.assertIn("dimView.isHidden = false", show_body)
+        self.assertIn("menuView.isHidden = false", show_body)
+        # 未显示时命中判定返回 nil：松手不执行任何动作。
+        self.assertIn("func cell(at point: CGPoint) -> SpaceArcFanCell? {", MENU)
+        cell_body = MENU[MENU.index("func cell(at point: CGPoint) -> SpaceArcFanCell? {"):]
+        self.assertIn("guard isActive else { return nil }", cell_body)
+
+    def test_pan_start_point_is_touch_down_not_began_position(self):
+        # pan 进 began 时已滑出系统门槛，起点要退回按下位置，否则 0.2h 门槛会被吃掉约 10pt。
+        self.assertIn("let start = CGPoint(x: point.x - translation.x, y: point.y - translation.y)", HANDLER)
+        self.assertIn("spaceArcFan.begin(geometry: geometry, start: start, in: view)", HANDLER)
+        self.assertNotIn("translation: pan.translation(in: view), in: view", HANDLER)
 
     def test_redraw_clears_old_menu_and_overlay(self):
         # clear 色配普通填充不会擦像素，必须走 .clear 混合模式，否则左右两盘和高亮会叠在一起。
@@ -153,7 +244,7 @@ class SpaceArcFanContract(unittest.TestCase):
         self.assertIn("private let dimView = SpaceArcFanMenuView.makeDimView()", MENU)
         self.assertIn("for view in [dimView, menuView]", MENU)
         self.assertIn("dimView.isHidden = false", MENU)
-        self.assertIn("parent.bringSubviewToFront(dimView)", MENU)
+        self.assertIn("parentView?.bringSubviewToFront(dimView)", MENU)
         self.assertIn("dimView.isHidden = true", MENU)
 
     def test_background_alpha_setting_reaches_menu(self):
@@ -283,7 +374,7 @@ class SpaceArcFanContract(unittest.TestCase):
     def test_menu_is_overlay_without_blocking_keys(self):
         self.assertEqual(MENU.count("isUserInteractionEnabled = false"), 3)  # dimView + 两个 init
         self.assertIn("parent.addSubview(view)", MENU)
-        self.assertIn("parent.bringSubviewToFront(menuView)", MENU)
+        self.assertIn("parentView?.bringSubviewToFront(menuView)", MENU)
         self.assertIn("let menuView = SpaceArcFanMenuView()", MENU)
         self.assertIn("let spaceArcFan = SpaceArcFanMenuController()", CONTROLLER)
 

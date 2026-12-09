@@ -36,6 +36,11 @@ struct SpaceArcFanGeometry: Equatable {
   static let bottomRowRatio: CGFloat = 0.16
   /// 每圈宽度。
   static let ringWidth: CGFloat = 60
+  /// 起手判向所需的最小位移：键盘高度的 20%。位移不够时方向未定，菜单不显示。
+  static let activationRatio: CGFloat = 0.2
+  /// 横屏时圆心的横向偏移从「一个半径」再回收的比例：扇面左沿落在起点左侧 0.25R。
+  /// 偏移正好一个半径时起点压在扇面边缘；再往里缩到 0.4R，右手横滑就会越过顶边那格的角度上限。
+  static let leadingRatio: CGFloat = 0.25
 
   let leftCenter: CGPoint
   let rightCenter: CGPoint
@@ -56,6 +61,9 @@ struct SpaceArcFanGeometry: Equatable {
 
   /// 底行上沿：扇形在这条线以下裁掉，不盖住底排按钮。
   var clipY: CGFloat { rightCenter.y * (1 - Self.bottomRowRatio) }
+
+  /// 手势要滑够这么远才开始判左右：不足这个位移时起手几 pt 的横向抖动会先闪错盘。
+  var activationDistance: CGFloat { rightCenter.y * Self.activationRatio }
 
   /// 每盘扫过角度：起始角到顶边（右盘递增到 270°，左盘镜像递减到 270°）。
   var sweep: CGFloat { 270 - rightStart }
@@ -285,14 +293,27 @@ final class SpaceArcFanMenuController {
   private let menuView = SpaceArcFanMenuView()
   /// 与扇形同 frame 的半透明遮罩层，独立 view 由 layer 合成，避免 draw 里半透明黑被画成纯黑。
   private let dimView = SpaceArcFanMenuView.makeDimView()
+  /// 菜单是否已经显示。方向确定之前一直是 false：`cell(at:)` 也随之返回 nil，松手不执行动作。
   private(set) var isActive = false
   private var side: SpaceArcFanSide = .right
   private var geometry = SpaceArcFanGeometry(leftCenter: .zero, rightCenter: .zero,
                                              innerRadius: 0, outerRadius: 0, rightStart: 0, leftStart: 0)
   private var attached = false
-  /// 起手时的横向位移很小，左右手方向等滑出 40pt 后锁定，避免菜单来回跳。
-  private var sideLocked = false
+  /// attach 时的父视图，方向确定后才把菜单提到最前；controller 由键盘控制器持有，这里强引用不留环。
+  private var parentView: UIView?
+  /// 本次手势已被接管（pan began），但方向可能还没确定、菜单还没显示。
+  private var tracking = false
+  /// 手指按下时的触点：本次手势的起点，判向的弦从这里起算。
+  private var startPoint = CGPoint.zero
+  /// 连续同号帧计数：单帧抖动不足以定方向，连中 3 帧才采纳。
+  private var pendingSide: SpaceArcFanSide?
+  private var pendingFrames = 0
   private var lastFeedbackCell: SpaceArcFanCell?
+
+  /// 弦的横向偏离比下限：实测左右手在 58pt 处约 0.24，纯竖直滑动约 0.03，留 2 倍余量。
+  private static let leanThreshold: CGFloat = 0.10
+  /// 连续同号帧数门槛。
+  private static let confirmFrames = 3
 
   /// 高亮格换到另一格才返回 true：键盘按「按键振动」的开关与强度振一次，同一格重复调用不重复振。
   func feedbackCellChanged(_ cell: SpaceArcFanCell?) -> Bool {
@@ -304,6 +325,7 @@ final class SpaceArcFanMenuController {
   private func attach(to parent: UIView) {
     guard !attached else { return }
     attached = true
+    parentView = parent
     menuView.isHidden = true
     dimView.isHidden = true
     for view in [dimView, menuView] {
@@ -318,31 +340,66 @@ final class SpaceArcFanMenuController {
     }
   }
 
-  /// 圆心取键盘底角外侧、外弧两端钉在键盘对角；外沿与两圈半径都由键盘尺寸算。
-  func begin(geometry: SpaceArcFanGeometry, translation: CGPoint, in parent: UIView) {
-    if !isActive { attach(to: parent) }
-    isActive = true
+  /// 接管这次手势但先不显示：起手那几 pt 的位移几乎竖直，横向分量接近零，按它判左右手会先闪错盘。
+  /// 方向交给 `move` 里按轨迹弦的方向定，定下来才真正弹出菜单。
+  func begin(geometry: SpaceArcFanGeometry, start: CGPoint, in parent: UIView) {
+    if !attached { attach(to: parent) }
+    tracking = true
+    isActive = false
     self.geometry = geometry
-    sideLocked = false
+    startPoint = start
+    pendingSide = nil
+    pendingFrames = 0
     lastFeedbackCell = nil
-    side = translation.x >= 0 ? .right : .left
+    menuView.highlight(nil)
+    dimView.isHidden = true
+    menuView.isHidden = true
+  }
+
+  func move(point: CGPoint) {
+    guard tracking else { return }
+    if !isActive {
+      guard let resolved = resolveSide(to: point) else { return }
+      show(side: resolved)
+    }
+    menuView.highlight(cell(at: point))
+  }
+
+  /// 方向没定之前不显示菜单：先要滑够 `activationDistance`，再看起点到当前点这条弦偏向哪边。
+  /// 拇指绕掌根画弧，右手弦向右偏、左手向左偏；用横向分量占总位移的比例，与拇指长度、屏幕宽度无关。
+  /// 这里不用曲率：58pt 的弧太短，前后两段弦的转角只有约 2°，量不出来；同一位置的弦横向偏离已有 0.24。
+  private func resolveSide(to current: CGPoint) -> SpaceArcFanSide? {
+    let dx = current.x - startPoint.x
+    let dy = current.y - startPoint.y
+    let span = hypot(dx, dy)
+    guard span >= geometry.activationDistance else { return nil }
+    let lean = dx / span
+    guard abs(lean) > Self.leanThreshold else {
+      pendingSide = nil
+      pendingFrames = 0
+      return nil
+    }
+    // UIKit 的 x 向右：右手弧的弦向右偏、左手向左偏，与两条实测轨迹一致。
+    let candidate: SpaceArcFanSide = lean > 0 ? .right : .left
+    if candidate == pendingSide {
+      pendingFrames += 1
+    } else {
+      pendingSide = candidate
+      pendingFrames = 1
+    }
+    return pendingFrames >= Self.confirmFrames ? candidate : nil
+  }
+
+  /// 方向定下来才弹菜单：换边时重画整个盘，draw 会先清屏，旧盘和高亮不会留下来。
+  private func show(side: SpaceArcFanSide) {
+    self.side = side
+    isActive = true
     menuView.configure(side: side, geometry: geometry)
     menuView.highlight(nil)
     dimView.isHidden = false
     menuView.isHidden = false
-    parent.bringSubviewToFront(dimView)
-    parent.bringSubviewToFront(menuView)
-  }
-
-  func move(translation: CGPoint, point: CGPoint) {
-    guard isActive else { return }
-    if !sideLocked, hypot(translation.x, translation.y) > 40 {
-      side = translation.x >= 0 ? .right : .left
-      sideLocked = true
-      // 换边时重画整个盘；draw 会先清屏，旧盘的格子和旧高亮不会留下来。
-      menuView.configure(side: side, geometry: geometry)
-    }
-    menuView.highlight(cell(at: point))
+    parentView?.bringSubviewToFront(dimView)
+    parentView?.bringSubviewToFront(menuView)
   }
 
   func cell(at point: CGPoint) -> SpaceArcFanCell? {
@@ -351,7 +408,10 @@ final class SpaceArcFanMenuController {
   }
 
   func finish() {
+    tracking = false
     isActive = false
+    pendingSide = nil
+    pendingFrames = 0
     lastFeedbackCell = nil
     dimView.isHidden = true
     menuView.isHidden = true
