@@ -74,8 +74,8 @@ jobs:
   rust:
     needs: source
     # SignPath 的开源项目只接受签名请求之前的每个 job 都跑在 GitHub 托管 runner 上，所以签名时 rust、release、package 都换到 windows-2025（4 核，超时放宽）；不签名时留在 Depot 上。
-    runs-on: ${{ needs.source.outputs.signpath == 'true' && 'windows-2025' || 'depot-windows-2025-8' }}
-    timeout-minutes: ${{ needs.source.outputs.signpath == 'true' && 120 || 60 }}
+    runs-on: windows-2025
+    timeout-minutes: 180
     strategy:
       fail-fast: true
       matrix:
@@ -147,7 +147,7 @@ jobs:
   # 随桌面安装包分发的官方插件包（plugins/official-packs.json），只在这里构建一次，打包作业下载同一份：scripts/build-official-plugins.sh 编出 wasm，并和锁定的内容哈希比对（授权绑定在它上面），所以装进安装包的就是评审过的那一份；锁以这台 ubuntu 的构建为准，和 CI 的 Script plugins 作业一致。打包的 runner 不用装 wasm 目标。
   official-plugins:
     needs: source
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,7 +166,7 @@ jobs:
   desktop-resources:
     needs: source
     name: 准备桌面资源
-    runs-on: ${{ needs.source.outputs.signpath == 'true' && 'windows-2025' || 'depot-windows-2025-8' }}
+    runs-on: windows-2025
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: '0'
@@ -213,7 +213,7 @@ jobs:
   # 每个版本（shared/contracts/editions.json 里有 Windows 段的 id）各打一个安装包，可以同时安装，也可以和 msime-windows 同时安装。full 的安装包名、AppId、目录和注册表键也是自己的，不再是 msime-windows 的那一组。
   release:
     needs: [source, rust, official-plugins, desktop-resources]
-    runs-on: ${{ needs.source.outputs.signpath == 'true' && 'windows-2025' || 'depot-windows-2025-8' }}
+    runs-on: windows-2025
     timeout-minutes: 150
     strategy:
       fail-fast: true
@@ -562,7 +562,7 @@ jobs:
   package:
     needs: [source, release, sign-payload, package-simplysign]
     if: ${{ !cancelled() && !failure() }}
-    runs-on: ${{ needs.source.outputs.signpath == 'true' && 'windows-2025' || 'depot-windows-2025-8' }}
+    runs-on: windows-2025
     timeout-minutes: 60
     strategy:
       fail-fast: true
@@ -698,7 +698,7 @@ jobs:
   coexistence:
     needs: [source, release, package, sign-installers]
     if: ${{ !cancelled() && !failure() && contains(needs.source.outputs.editions, ',') }}
-    runs-on: depot-windows-2025-8
+    runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

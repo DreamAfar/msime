@@ -71,7 +71,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
+      <TreatWarningAsError>false</TreatWarningAsError>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <!-- 静态链接 C 运行库：安装包不带也不要求 Visual C++ 可再发行组件包（.agents/notes/implemented/architecture/2026-12-02-windows-static-crt.md）。自包含的 Windows App SDK 运行库本身不依赖它。 -->

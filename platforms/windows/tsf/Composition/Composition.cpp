@@ -8,6 +8,7 @@
 #include <string>
 #include <limits>
 #include <memory>
+#include <fstream>
 #include "../QuickPhraseCursorEdit.h"
 #include "../HostComposition.h"
 #include "../HostConfiguration.h"
@@ -20,6 +21,19 @@
 #include "SmartPunctuationDeferralPolicy.h"
 #include "SmartPunctuationLayoutQuery.h"
 #include "../Utils/PerfTimer.h"
+
+static void WrapDiag(int code)
+{
+    wchar_t directory[MAX_PATH] = {};
+    if (GetTempPathW(MAX_PATH, directory) == 0)
+    {
+        return;
+    }
+    std::wstring path(directory);
+    path += L"msime-wrap-diag.log";
+    std::ofstream out(path, std::ios::app);
+    out << code << '\n';
+}
 
 namespace
 {
@@ -701,6 +715,7 @@ static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, cons
 {
     if (pContext == nullptr)
     {
+        WrapDiag(40);
         return false;
     }
     TF_SELECTION selection = {};
@@ -708,6 +723,7 @@ static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, cons
     if (FAILED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || fetched != 1 ||
         selection.range == nullptr)
     {
+        WrapDiag(41);
         return false;
     }
     BOOL empty = TRUE;
@@ -715,6 +731,7 @@ static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, cons
     if (FAILED(hr) || empty)
     {
         selection.range->Release();
+        WrapDiag(42);
         return false;
     }
 
@@ -725,6 +742,7 @@ static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, cons
     if (FAILED(hr) || length == 0 || length > Global::SelectionWrapMaxUnits)
     {
         selection.range->Release();
+        WrapDiag(44);
         return false;
     }
 
@@ -733,11 +751,13 @@ static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, cons
     if (FAILED(hr))
     {
         selection.range->Release();
+        WrapDiag(45);
         return false;
     }
     selection.range->Collapse(ec, TF_ANCHOR_END);
     pContext->SetSelection(ec, 1, &selection);
     selection.range->Release();
+    WrapDiag(46);
     return true;
 }
 
@@ -746,18 +766,21 @@ bool CMetasequoiaIME::_TryWrapSelectionWithPair(TfEditCookie ec, _In_ ITfContext
     const auto *pair = Global::SelectionWrapPairFor(opening);
     if (pair == nullptr)
     {
+        WrapDiag(1);
         return false;
     }
     // 两个开关在共享偏好里，Server 没有单独的推送帧，直接读宿主配置快照。没有快照时什么都不改：拿不到用户的设置就改写文档，等于替用户做了他没做过的选择（与 SmartPunctuationEnabled 在收到设置前保持关同理）。
     const auto configuration = msime::tsf::cached_host_configuration();
     if (!configuration || !configuration->preferences.is_object())
     {
+        WrapDiag(2);
         return false;
     }
     const bool quotesEnabled = SelectionWrapSwitchOn(configuration->preferences, "quote_wrap_selection");
     const bool bracketsEnabled = SelectionWrapSwitchOn(configuration->preferences, "bracket_wrap_selection");
     if (!Global::SelectionWrapEnabled(*pair, quotesEnabled, bracketsEnabled))
     {
+        WrapDiag(3);
         return false;
     }
 
@@ -769,23 +792,28 @@ bool CMetasequoiaIME::_TryWrapSelectionWithPair(TfEditCookie ec, _In_ ITfContext
         msime::tsf::EngineResult current;
         if (msime::tsf::HostView(*host, &current) && msime::tsf::HostViewComposes(current.view))
         {
+            WrapDiag(43);
             return false;
         }
     }
 
     bool wrapped = TryWrapTsfSelection(ec, pContext, *pair);
+    WrapDiag(wrapped ? 10 : 11);
     if (!wrapped)
     {
         // 资源管理器重命名这类标准 Edit 控件不把选区交给 TSF。只在主路没做成时兜底，不抢 TSF 正常工作的应用。
         const auto edit = Global::FocusedWin32EditSelection();
+        WrapDiag(edit ? 12 : 13);
         if (edit)
         {
             const std::wstring_view selected(edit->text.data() + edit->start, edit->end - edit->start);
             const std::wstring replacement =
                 Global::SelectionWrappedText(selected, pair->opening, quotesEnabled, bracketsEnabled);
+            WrapDiag(replacement.empty() ? 14 : 15);
             if (!replacement.empty())
             {
                 wrapped = Global::ReplaceFocusedWin32EditSelection(*edit, replacement, selected.size() + 2);
+                WrapDiag(wrapped ? 16 : 17);
             }
         }
     }
