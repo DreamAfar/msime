@@ -15740,6 +15740,11 @@ private:
     bool_row(punctuation, 0xE943, L"成对标点自动补全",
              L"输入左侧符号时自动补全右侧符号，并将光标置于中间",
              L"paired_punctuation", false);
+    // 选中文字后的包裹（Windows 与 iOS 同名同文）：有选区时按引号或括号键，把「前半个 + 选区 + 后半个」一次写回文档，而不是让这一个标点顶掉整段。两个键各管一类，说明里列出能触发的字（PunctuationSettings.h），与 tsf/Global/SelectionWrapPolicy.h 的表一一对应。
+    bool_row(punctuation, 0xE8D2, L"引号包裹选中文字", std::wstring(ps::quote_wrap_description),
+             std::wstring(ps::quote_wrap_key), true);
+    bool_row(punctuation, 0xE8D2, L"括号包裹选中文字", std::wstring(ps::bracket_wrap_description),
+             std::wstring(ps::bracket_wrap_key), true);
     // 「更多选项」：方头括号样式、智能标点总开关和它的四个细分开关。细分开关只在智能标点打开时才起作用，所以总开关关着时变灰，值不动。搜索落在其中任何一行时展开。Windows 没有「大写锁定时使用英文标点」一行（HostCapabilities 的 caps_lock_punctuation 只在 macOS 为真）。
     auto rows = add_fold(
         punctuation, L"更多选项",

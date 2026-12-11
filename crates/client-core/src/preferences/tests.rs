@@ -7643,6 +7643,77 @@ fn smart_punctuation_defaults_on_everywhere() {
     assert!(!loaded.smart_punctuation_repeat);
 }
 
+// 选中文字后的包裹开关（Windows TSF 与 iOS 键盘各读自己那一类）：缺省开、等于默认值时不写进文档、缺键按开读、关掉之后写 `false` 并读回来，两个键互不影响。一张表把两件事一起钉住，加第三个键时照抄一行。
+#[test]
+fn selection_wrap_switches_default_on_and_survive_a_save() {
+    #[derive(Clone, Copy)]
+    enum TurnOff {
+        Quote,
+        Bracket,
+    }
+    use TurnOff::{Bracket, Quote};
+
+    let defaults = Preferences::default();
+    assert!(defaults.quote_wrap_selection);
+    assert!(defaults.bracket_wrap_selection);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = PreferencesStore::new(dir.path());
+    store.save(0, defaults.clone()).unwrap();
+    let written = serde_json::to_value(store.load().unwrap().preferences).unwrap();
+    let object = written.as_object().unwrap();
+    assert!(
+        !object.contains_key("quote_wrap_selection"),
+        "默认值不写进文档"
+    );
+    assert!(
+        !object.contains_key("bracket_wrap_selection"),
+        "默认值不写进文档"
+    );
+
+    // 缺键的文档按开读，与设置页显示的缺省一致。
+    let mut missing = serde_json::to_value(PreferencesSnapshot::default()).unwrap();
+    let preferences = missing["preferences"].as_object_mut().unwrap();
+    preferences.remove("quote_wrap_selection");
+    preferences.remove("bracket_wrap_selection");
+    fs::write(store.path(), serde_json::to_vec(&missing).unwrap()).unwrap();
+    let loaded = store.load().unwrap();
+    assert!(loaded.preferences.quote_wrap_selection);
+    assert!(loaded.preferences.bracket_wrap_selection);
+    let mut revision = loaded.revision;
+
+    for (key, turn_off) in [
+        ("quote_wrap_selection", Quote),
+        ("bracket_wrap_selection", Bracket),
+    ] {
+        let mut off = defaults.clone();
+        match turn_off {
+            Quote => off.quote_wrap_selection = false,
+            Bracket => off.bracket_wrap_selection = false,
+        }
+        revision = store.save(revision, off).unwrap().revision;
+        let stored = serde_json::to_value(store.load().unwrap().preferences).unwrap();
+        assert_eq!(
+            stored[key],
+            serde_json::json!(false),
+            "{key} 关掉要写进文档"
+        );
+        let loaded = store.load().unwrap().preferences;
+        match turn_off {
+            Quote => assert!(!loaded.quote_wrap_selection, "{key}"),
+            Bracket => assert!(!loaded.bracket_wrap_selection, "{key}"),
+        }
+    }
+
+    // 只关引号时括号照旧，两个开关不共用一个值。
+    let mut quote_only = defaults.clone();
+    quote_only.quote_wrap_selection = false;
+    store.save(revision, quote_only).unwrap();
+    let loaded = store.load().unwrap().preferences;
+    assert!(!loaded.quote_wrap_selection);
+    assert!(loaded.bracket_wrap_selection);
+}
+
 /// 默认改变之前写下的文档：智能标点这一族存着 `false`，没有迁移标记。
 fn smart_punctuation_legacy_document() -> serde_json::Value {
     let mut legacy = serde_json::to_value(PreferencesSnapshot::default()).unwrap();

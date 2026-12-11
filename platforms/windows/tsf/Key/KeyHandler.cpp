@@ -2431,6 +2431,14 @@ HRESULT CMetasequoiaIME::_HandleCompositionPunctuation(TfEditCookie ec, _In_ ITf
         punctuationStr = _ResolveSmartPunctuation(wch, preceding);
     }
 
+    // 选中文字后用一对标点包住选区：有选区时把「前半个 + 选区 + 后半个」一次写回文档，而不是让这一个标点顶掉整段（两个开关在共享偏好里，见 `_TryWrapSelectionWithPair`）。排在跨过后半个之前：跨过是「光标右侧已经有后半个」，而这里有选区，两者不会同时成立。
+    if (!_IsComposing() && _candidateMode == CANDIDATE_NONE && punctuationStr.size() == 1 &&
+        _TryWrapSelectionWithPair(ec, pContext, punctuationStr.front()))
+    {
+        _HandleComplete(ec, pContext);
+        return S_OK;
+    }
+
     const bool pairedPunctuationEnabled = Global::PairedPunctuationEnabled.load(std::memory_order_relaxed) &&
                                           !Global::IsPairedPunctuationExcludedProcess(Global::current_process_name);
     if (pairedPunctuationEnabled && !_IsComposing() && _candidateMode == CANDIDATE_NONE)

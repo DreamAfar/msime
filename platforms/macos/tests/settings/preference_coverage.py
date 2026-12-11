@@ -97,6 +97,9 @@ NOT_APPLICABLE = {
     "candidate_cloud_badge": "仅 Windows 原生候选窗消费云候选来源角标开关；macOS 候选窗在本 issue 范围内继续固定显示云来源徽标，macOS 设置页不提供这一项",
     "inline_preedit_fallback": "仅 Linux Fcitx5 在应用不支持行内预编辑时把编码代画到候选面板；macOS 的 IMK 客户端都接受标记文本，没有这种回退，共享设置页只在 Linux 显示此项",
     "show_candidate_preedit_area": "仅 Windows 候选窗使用的首行区域开关；macOS 候选窗的预编辑区域版式固定，不提供此设置入口，也不读取该字段",
+    # 选中文字后的包裹只在 Windows TSF 与 iOS 键盘里生效：宿主读编辑器选区、一次写回「前半个 + 选区 + 后半个」，macOS 的 IMK 宿主没有这条路径（标点由引擎按一次按键写一个），共享设置页也不提供这两项。
+    "quote_wrap_selection": "仅 Windows TSF 与 iOS 键盘读取：有选区时用一对引号包住选区，需要宿主自己读选区并写回整段；macOS 的 IMK 宿主没有这条路径，共享设置页不提供此项",
+    "bracket_wrap_selection": "同上，管括号：仅 Windows TSF 与 iOS 键盘读取；macOS 的 IMK 宿主没有触屏选区包裹路径，共享设置页不提供此项",
     # 下面几条是嵌套子字段。父结构整体不适用时门禁不下降，所以这里列出的是父结构仍在 macOS 被读、但这一项本身不读的字段。
     "keybindings.switch_language_ctrl_space": "Ctrl+Space 换语言只在 Linux 提供：共享设置页按 `linux` 决定是否写这个字段（`packages/ui/src/settings/input-mode-shortcuts-model.ts` 的 `languageSwitchPatch`），macOS 走 Ctrl+Alt+Space 与 Caps Lock，不读这一项",
     "keybindings.toggle_japanese_ctrl_shift_j": "由 `HostCapabilities::japanese_toggle_shortcut` 门控，macOS 为 false（`crates/client-core/src/host_surface.rs`：macOS 把「日」声明成系统输入模式，用 Ctrl+空格和地球键轮换，不需要这个组合键），设置页不显示这一项",

@@ -328,6 +328,9 @@ class CMetasequoiaIME : public ITfTextInputProcessorEx,
     void _PushPairedPunctuation(WCHAR opening, WCHAR closing);
     void _ClearPairedPunctuationStack();
     bool _TryStepOverPairedPunctuation(TfEditCookie ec, _In_ ITfContext *pContext, WCHAR closing);
+    // 选中文字后用一对标点包住选区：`opening` 是这次按键已经定下来的那个字（`Global/SelectionWrapPolicy.h` 的表）。
+    // 没选区、不成对、管那一类的开关关着或读不到偏好时返回 false，调用方按原来的路上屏。
+    bool _TryWrapSelectionWithPair(TfEditCookie ec, _In_ ITfContext *pContext, WCHAR opening);
     void _NoteKeyForPairedPunctuation(UINT code);
     // 候选上屏的整条文字恰好是一个左半边时要补的右半边，成对补全关闭或宿主被排除时为 0。
     WCHAR _CandidateCommitPairedClosing(const std::wstring &text) const;

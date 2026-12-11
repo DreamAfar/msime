@@ -82,6 +82,14 @@ inline constexpr std::wstring_view preserve_english_key = L"preserve_english_pun
 inline constexpr std::wstring_view preserve_english_description =
     L"选中的键在中文标点下照样输出英文标点，其余键不变";
 
+// 选中文字后的包裹（Windows 与 iOS 同名同文）：有选区时按引号或括号键，用一对标点把选区包住，而不是让这一个标点顶掉整段。两个键分开管引号和括号，与 `tsf/Global/SelectionWrapPolicy.h` 的表一一对应；说明里要把能触发的字都列出来——键面、123 层和符号面板画的是同一个字的不同写法，只写「输入引号」用户看不出哪几个键算，只能一个个试。
+inline constexpr std::wstring_view quote_wrap_key = L"quote_wrap_selection";
+inline constexpr std::wstring_view bracket_wrap_key = L"bracket_wrap_selection";
+inline constexpr std::wstring_view quote_wrap_description =
+    L"选中文字后按 “ ‘ 「 『 或 \" '，用一对引号包住选中的文字；\" ' 按引号样式出字";
+inline constexpr std::wstring_view bracket_wrap_description =
+    L"选中文字后按 （ 【 〖 〔 ［ ｛ 或 ( [，用一对括号包住选中的文字；[ 按方头括号样式出字，书名号《》不包";
+
 struct PreservableKey {
   std::wstring_view ascii;
   std::wstring_view chinese;

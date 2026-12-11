@@ -1,5 +1,6 @@
 #include "../../../../shared/contracts/punctuation/policy.h"
 #include "../../settings/PunctuationSettings.h"
+#include "../../tsf/Global/SelectionWrapPolicy.h"
 #include <cstdio>
 #include <string>
 
@@ -95,6 +96,27 @@ int main() {
     check(preserve_english_toggled({L"/", L"`", L"`"}, L"a", true) == std::vector<std::wstring>{L"`"},
           "unknown and repeated keys are dropped");
     check(preserve_english_label(preservable_keys[11]) == L"`  ·", "the label shows the key and its mark");
+  }
+
+  // 选中文字后的包裹：两个开关的说明必须列出表里每一个前半个——键面、123 层和符号面板画的是同一个字的不同写法，
+  // 少列一个，用户就只能一个个试（iOS 上就是漏了这一步才补的）。后半个不是起点，说明里不该出现。
+  {
+    check(quote_wrap_key == L"quote_wrap_selection" && bracket_wrap_key == L"bracket_wrap_selection",
+          "the two switches write the shared keys");
+    for (const auto &pair : Global::SelectionWrapPairs) {
+      const std::wstring_view text = pair.bracket ? bracket_wrap_description : quote_wrap_description;
+      if (text.find(pair.opening) == std::wstring_view::npos) {
+        std::fprintf(stderr, "FAIL: the tip does not list %lc\n", static_cast<wint_t>(pair.opening));
+        ++failures;
+      }
+      if (pair.closing != pair.opening && text.find(pair.closing) != std::wstring_view::npos) {
+        std::fprintf(stderr, "FAIL: the tip lists the closing %lc as a trigger\n", static_cast<wint_t>(pair.closing));
+        ++failures;
+      }
+    }
+    // 书名号不包，说明里要写明，否则用户按了没反应只会以为是缺陷。
+    check(bracket_wrap_description.find(L"《》") != std::wstring_view::npos, "the tip says book titles are left alone");
+    check(Global::SelectionWrapPairFor(L'《') == nullptr, "book titles are not in the table");
   }
 
   if (failures == 0)

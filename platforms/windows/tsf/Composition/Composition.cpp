@@ -9,8 +9,13 @@
 #include <limits>
 #include <memory>
 #include "../QuickPhraseCursorEdit.h"
+#include "../HostComposition.h"
+#include "../HostConfiguration.h"
+#include "../HostPrediction.h"
 #include "FanyDefines.h"
 #include "Ipc.h"
+#include "SelectionWrapPolicy.h"
+#include "Win32EditSelectionWrap.h"
 #include "SmartPunctuationFingerprint.h"
 #include "SmartPunctuationDeferralPolicy.h"
 #include "SmartPunctuationLayoutQuery.h"
@@ -681,6 +686,116 @@ bool CMetasequoiaIME::_TryStepOverPairedPunctuation(TfEditCookie ec, _In_ ITfCon
     _ResetSmartPunctuationHistory();
     _InvalidateSmartPunctuationShadow();
     _QueuePairedPunctuationCaretMove(1);
+    return true;
+}
+
+// 共享偏好里那两个开关：缺键按开读，与 Rust 侧的缺省一致；值不是布尔（文档被人手改坏）时也按开读，不因为一个读不懂的字段就把功能关掉。
+static bool SelectionWrapSwitchOn(const nlohmann::json &preferences, const char *key)
+{
+    const auto found = preferences.find(key);
+    return found == preferences.end() || !found->is_boolean() || found->get<bool>();
+}
+
+// 主路：通过 TSF 读选区、一次 SetText 写回。撤销步数由宿主实现，TSF 不规定是不是一个撤销单元。
+static bool TryWrapTsfSelection(TfEditCookie ec, _In_ ITfContext *pContext, const Global::SelectionWrapPair &pair)
+{
+    if (pContext == nullptr)
+    {
+        return false;
+    }
+    TF_SELECTION selection = {};
+    ULONG fetched = 0;
+    if (FAILED(pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &selection, &fetched)) || fetched != 1 ||
+        selection.range == nullptr)
+    {
+        return false;
+    }
+    BOOL empty = TRUE;
+    HRESULT hr = selection.range->IsEmpty(ec, &empty);
+    if (FAILED(hr) || empty)
+    {
+        selection.range->Release();
+        return false;
+    }
+
+    // 多读一个单元：读满说明选区比上限长，不动它。
+    WCHAR buffer[Global::SelectionWrapMaxUnits + 1] = {};
+    ULONG length = 0;
+    hr = SafeRangeGetText(selection.range, ec, 0, buffer, ARRAYSIZE(buffer), &length);
+    if (FAILED(hr) || length == 0 || length > Global::SelectionWrapMaxUnits)
+    {
+        selection.range->Release();
+        return false;
+    }
+
+    const std::wstring wrapped = Global::SelectionWrappedText(std::wstring_view(buffer, length), pair.opening, true, true);
+    hr = SafeRangeSetText(selection.range, ec, 0, wrapped.c_str(), static_cast<LONG>(wrapped.size()));
+    if (FAILED(hr))
+    {
+        selection.range->Release();
+        return false;
+    }
+    selection.range->Collapse(ec, TF_ANCHOR_END);
+    pContext->SetSelection(ec, 1, &selection);
+    selection.range->Release();
+    return true;
+}
+
+bool CMetasequoiaIME::_TryWrapSelectionWithPair(TfEditCookie ec, _In_ ITfContext *pContext, WCHAR opening)
+{
+    const auto *pair = Global::SelectionWrapPairFor(opening);
+    if (pair == nullptr)
+    {
+        return false;
+    }
+    // 两个开关在共享偏好里，Server 没有单独的推送帧，直接读宿主配置快照。没有快照时什么都不改：拿不到用户的设置就改写文档，等于替用户做了他没做过的选择（与 SmartPunctuationEnabled 在收到设置前保持关同理）。
+    const auto configuration = msime::tsf::cached_host_configuration();
+    if (!configuration || !configuration->preferences.is_object())
+    {
+        return false;
+    }
+    const bool quotesEnabled = SelectionWrapSwitchOn(configuration->preferences, "quote_wrap_selection");
+    const bool bracketsEnabled = SelectionWrapSwitchOn(configuration->preferences, "bracket_wrap_selection");
+    if (!Global::SelectionWrapEnabled(*pair, quotesEnabled, bracketsEnabled))
+    {
+        return false;
+    }
+
+    // 引擎的组字和 TSF 的组字是两件事：`_pComposition` 为空时宿主会话仍可能留着上一次的组字（上一次按键只清了 TSF 这一边）。这时文档归组字所有，往选区里写文字会把两边拆开，下一个字母接着那半截组字走，所以按原来的路上屏。这个判断要留在成员函数里：它读的是本对象的引擎会话。
+    auto *host =
+        _pCompositionProcessorEngine != nullptr ? _pCompositionProcessorEngine->GetHostEngineAdapter() : nullptr;
+    if (host != nullptr && host->valid())
+    {
+        msime::tsf::EngineResult current;
+        if (msime::tsf::HostView(*host, &current) && msime::tsf::HostViewComposes(current.view))
+        {
+            return false;
+        }
+    }
+
+    bool wrapped = TryWrapTsfSelection(ec, pContext, *pair);
+    if (!wrapped)
+    {
+        // 资源管理器重命名这类标准 Edit 控件不把选区交给 TSF。只在主路没做成时兜底，不抢 TSF 正常工作的应用。
+        const auto edit = Global::FocusedWin32EditSelection();
+        if (edit)
+        {
+            const std::wstring_view selected(edit->text.data() + edit->start, edit->end - edit->start);
+            const std::wstring replacement =
+                Global::SelectionWrappedText(selected, pair->opening, quotesEnabled, bracketsEnabled);
+            if (!replacement.empty())
+            {
+                wrapped = Global::ReplaceFocusedWin32EditSelection(*edit, replacement, selected.size() + 2);
+            }
+        }
+    }
+    if (!wrapped)
+    {
+        return false;
+    }
+
+    // 写进文档的是完整的一对，不入成对标点栈：栈里的那一对意味着「后半个还在等右半边」，而入栈后右半边会跨过用户看得见的这个后半个。引号交替由预取时的那次 GetPunctuation 推进过一次，下一次按同一个键照旧从 ReopenedPairedQuote 拿回前半个；书名号不在表里，嵌套层数不受影响。
+    _NoteSmartPunctuationDocumentText(pair->closing);
     return true;
 }
 
